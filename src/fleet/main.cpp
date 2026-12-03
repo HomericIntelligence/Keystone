@@ -238,15 +238,18 @@ void emit(const Json& frame) {
 // command must never execute merely because the SSH attachment ended.
 bool readFrame(std::string& line) {
   line.clear();
-  char character{};
-  while (std::cin.get(character)) {
-    if (character == '\n') {
+  for (;;) {
+    const auto CHARACTER = std::cin.get();
+    if (CHARACTER == std::char_traits<char>::eof()) {
+      break;
+    }
+    if (CHARACTER == '\n') {
       return true;
     }
     if (line.size() == K_MAX_FRAME) {
       throw std::runtime_error("input_frame_too_large");
     }
-    line += character;
+    line += static_cast<char>(CHARACTER);
   }
   if (!line.empty()) {
     throw std::runtime_error("truncated_input_frame");
@@ -256,7 +259,8 @@ bool readFrame(std::string& line) {
 
 class Gateway {
  public:
-  explicit Gateway(Config configuration) : cfg(std::move(configuration)) {
+  explicit Gateway(Config configuration)
+      : cfg(std::move(configuration)), epoch(newEpoch()) {
     natsOptions* raw_options{};
     check(natsOptions_Create(&raw_options));
     const Handle<natsOptions, natsOptions_Destroy> OPTIONS(raw_options,
@@ -540,7 +544,7 @@ class Gateway {
   }
 
   Config cfg;
-  std::string epoch{newEpoch()};
+  std::string epoch;
   std::uint64_t observation_sequence{};
   std::uint64_t delivery_sequence{};
   std::string delivery;

@@ -275,6 +275,20 @@ failed_build_stops_tests() {
 }
 failed_tests_cannot_fall_back() { CI_TEST_FAIL=ctest; launch unit-tests; expect_failure; }
 empty_tests_fail() { CI_TEST_FAIL=empty-tests; launch unit-tests; expect_failure; }
+integration_tests_select_fleet_gateway() {
+    launch integration-tests
+    expect_success || return 1
+    for sanitizer in asan ubsan tsan lsan; do
+        grep -qF "CMAKE_FEATURE_FLAGS=-DENABLE_FLEET_INTEGRATION_TESTS=ON compile.debug.${sanitizer}" \
+            "$CI_TEST_CALLS" || return 1
+        grep -qF "test.debug.${sanitizer}" "$CI_TEST_CALLS" || return 1
+    done
+}
+lint_selects_fleet_tidy() {
+    launch lint
+    expect_success || return 1
+    grep -q '^just fleet-tidy$' "$CI_TEST_CALLS"
+}
 broken_symlink_fails() {
     ln -s absent "$FIXTURE/repo/broken"
     git -C "$FIXTURE/repo" add broken
@@ -381,6 +395,8 @@ dispatch_test() {
         failed_build_stops_tests) failed_build_stops_tests ;;
         failed_tests_cannot_fall_back) failed_tests_cannot_fall_back ;;
         empty_tests_fail) empty_tests_fail ;;
+        integration_tests_select_fleet_gateway) integration_tests_select_fleet_gateway ;;
+        lint_selects_fleet_tidy) lint_selects_fleet_tidy ;;
         broken_symlink_fails) broken_symlink_fails ;;
         valid_tracked_symlink_passes) valid_tracked_symlink_passes ;;
         build_cache_symlink_is_not_a_source_failure) build_cache_symlink_is_not_a_source_failure ;;
@@ -401,7 +417,8 @@ dispatch_test() {
 for test in all_dispatches schema_failure schema_contract schema_missing queue_contract_failure scanner_failure scanner_success \
     all_schema_failure_stops_queue all_negative_schema_failure_stops_queue \
     suppression_failure suppression_success failed_build_stops_tests failed_tests_cannot_fall_back \
-    empty_tests_fail broken_symlink_fails valid_tracked_symlink_passes build_cache_symlink_is_not_a_source_failure \
+    empty_tests_fail integration_tests_select_fleet_gateway lint_selects_fleet_tidy \
+    broken_symlink_fails valid_tracked_symlink_passes build_cache_symlink_is_not_a_source_failure \
     markdown_ignores_generated_build_dependencies markdown_rejects_invalid_source_beside_build_dependencies \
     release_checks_execute_declared_steps release_checks_stop_on_failure \
     all_includes_install_package_and_coverage package_failure_is_not_success no_packages_is_not_success \

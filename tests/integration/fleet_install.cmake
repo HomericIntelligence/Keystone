@@ -27,11 +27,46 @@ if(NOT dependencies)
     FATAL_ERROR "Runtime component does not contain its shared NATS dependency")
 endif()
 
+set(gateway "${prefix}/${FLEET_BINDIR}/keystone-fleet-gateway")
+file(
+  GET_RUNTIME_DEPENDENCIES
+  EXECUTABLES
+  "${gateway}"
+  DIRECTORIES
+  "${prefix}/${FLEET_LIBDIR}"
+  RESOLVED_DEPENDENCIES_VAR
+  resolved_dependencies
+  UNRESOLVED_DEPENDENCIES_VAR
+  unresolved_dependencies)
+if(unresolved_dependencies)
+  message(
+    FATAL_ERROR
+      "Installed gateway has unresolved dependencies: ${unresolved_dependencies}"
+  )
+endif()
+set(nats_dependency "")
+foreach(dependency IN LISTS resolved_dependencies)
+  if(dependency MATCHES "/libnats[^/]*\\.(so(\\..*)?|dylib)$")
+    set(nats_dependency "${dependency}")
+  endif()
+endforeach()
+if(NOT nats_dependency)
+  message(FATAL_ERROR "Installed gateway does not resolve its NATS dependency")
+endif()
+file(REAL_PATH "${prefix}" install_prefix)
+file(REAL_PATH "${nats_dependency}" nats_dependency)
+file(RELATIVE_PATH nats_location "${install_prefix}" "${nats_dependency}")
+if(IS_ABSOLUTE "${nats_location}" OR nats_location MATCHES "^\\.\\.")
+  message(
+    FATAL_ERROR
+      "Installed gateway resolves NATS outside its component: ${nats_dependency}"
+  )
+endif()
+
 execute_process(
   COMMAND
     "${CMAKE_COMMAND}" -E env --unset=LD_LIBRARY_PATH --unset=DYLD_LIBRARY_PATH
-    --unset=DYLD_FALLBACK_LIBRARY_PATH
-    "${prefix}/${FLEET_BINDIR}/keystone-fleet-gateway" --help
+    --unset=DYLD_FALLBACK_LIBRARY_PATH "${gateway}" --help
   WORKING_DIRECTORY "${prefix}"
   RESULT_VARIABLE started
   OUTPUT_VARIABLE help
