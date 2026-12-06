@@ -28,8 +28,10 @@ using namespace keystone::core;
  * Baseline: Message creation with string allocations
  * Allocates 4+ strings: msg_id (UUID), sender_id, receiver_id, command
  */
-static void BM_MessageCreation_Baseline(benchmark::State& state) {
+void BM_MessageCreation_Baseline(benchmark::State& state) {
   for (auto _ : state) {
+    (void)_;
+    (void)_;
     auto msg = KeystoneMessage::create("sender-agent-001", "receiver-agent-002",
                                        "EXECUTE");
     benchmark::DoNotOptimize(msg);
@@ -43,12 +45,13 @@ BENCHMARK(BM_MessageCreation_Baseline);
 /**
  * Measure string allocation overhead by varying sender/receiver ID lengths
  */
-static void BM_MessageCreation_VariableIDLength(benchmark::State& state) {
+void BM_MessageCreation_VariableIDLength(benchmark::State& state) {
   int32_t id_length = static_cast<int32_t>(state.range(0));
   std::string sender(id_length, 'a');
   std::string receiver(id_length, 'b');
 
   for (auto _ : state) {
+    (void)_;
     auto msg = KeystoneMessage::create(sender, receiver, "EXECUTE");
     benchmark::DoNotOptimize(msg);
   }
@@ -66,11 +69,12 @@ BENCHMARK(BM_MessageCreation_VariableIDLength)
 /**
  * Measure allocation overhead with payload strings
  */
-static void BM_MessageCreation_WithPayload(benchmark::State& state) {
+void BM_MessageCreation_WithPayload(benchmark::State& state) {
   int32_t payload_size = static_cast<int32_t>(state.range(0));
   std::string payload_data(payload_size, 'x');
 
   for (auto _ : state) {
+    (void)_;
     auto msg =
         KeystoneMessage::create("sender", "receiver", "EXECUTE", payload_data);
     benchmark::DoNotOptimize(msg);
@@ -91,10 +95,11 @@ BENCHMARK(BM_MessageCreation_WithPayload)
  * High-frequency message creation (simulates 10K msgs/sec load)
  * This measures allocation rate under realistic load
  */
-static void BM_HighFrequency_MessageCreation(benchmark::State& state) {
+void BM_HighFrequency_MessageCreation(benchmark::State& state) {
   const int32_t burst_size = static_cast<int32_t>(state.range(0));
 
   for (auto _ : state) {
+    (void)_;
     std::vector<KeystoneMessage> messages;
     messages.reserve(static_cast<size_t>(burst_size));
 
@@ -120,11 +125,12 @@ BENCHMARK(BM_HighFrequency_MessageCreation)
 /**
  * Measure string copy overhead when passing messages
  */
-static void BM_MessageCopy_Overhead(benchmark::State& state) {
+void BM_MessageCopy_Overhead(benchmark::State& state) {
   auto original = KeystoneMessage::create("sender", "receiver", "EXECUTE");
   original.payload = "test payload data";
 
   for (auto _ : state) {
+    (void)_;
     // Copy constructor - copies all strings
     KeystoneMessage copy = original;
     benchmark::DoNotOptimize(copy);
@@ -139,8 +145,9 @@ BENCHMARK(BM_MessageCopy_Overhead);
 /**
  * Measure string move overhead (should be cheaper than copy)
  */
-static void BM_MessageMove_Overhead(benchmark::State& state) {
+void BM_MessageMove_Overhead(benchmark::State& state) {
   for (auto _ : state) {
+    (void)_;
     auto msg = KeystoneMessage::create("sender", "receiver", "EXECUTE");
     msg.payload = "test payload data";
 
@@ -159,7 +166,7 @@ BENCHMARK(BM_MessageMove_Overhead);
  * Measure allocation overhead of string interning simulation
  * (Potential optimization from issue #22)
  */
-static void BM_StringInterning_Simulation(benchmark::State& state) {
+void BM_StringInterning_Simulation(benchmark::State& state) {
   // Simulate string pool (unordered_set keeps single copy)
   static std::unordered_set<std::string> pool;
   pool.insert("sender-agent");
@@ -167,6 +174,7 @@ static void BM_StringInterning_Simulation(benchmark::State& state) {
   pool.insert("EXECUTE");
 
   for (auto _ : state) {
+    (void)_;
     // Find interned strings (no allocation if exists)
     auto sender_it = pool.find("sender-agent");
     auto receiver_it = pool.find("receiver-agent");
@@ -196,12 +204,13 @@ BENCHMARK(BM_StringInterning_Simulation);
 /**
  * Measure overhead of integer agent IDs (potential optimization)
  */
-static void BM_IntegerIDs_Simulation(benchmark::State& state) {
+void BM_IntegerIDs_Simulation(benchmark::State& state) {
   using AgentId = uint64_t;
   AgentId sender = 1001;
   AgentId receiver = 2002;
 
   for (auto _ : state) {
+    (void)_;
     // Integer operations - no allocation
     AgentId s = sender;
     AgentId r = receiver;
@@ -218,8 +227,9 @@ BENCHMARK(BM_IntegerIDs_Simulation);
 /**
  * Concurrent message creation (multi-threaded allocation pressure)
  */
-static void BM_Concurrent_MessageCreation(benchmark::State& state) {
+void BM_Concurrent_MessageCreation(benchmark::State& state) {
   for (auto _ : state) {
+    (void)_;
     auto msg = KeystoneMessage::create(
         "sender-" + std::to_string(state.thread_index()),
         "receiver-" + std::to_string(state.thread_index()), "EXECUTE");
@@ -239,10 +249,12 @@ BENCHMARK(BM_Concurrent_MessageCreation)
 /**
  * Memory pressure test: Create and hold many messages
  */
-static void BM_Memory_Pressure(benchmark::State& state) {
+void BM_Memory_Pressure(benchmark::State& state) {
   const int32_t message_count = static_cast<int32_t>(state.range(0));
 
   for (auto _ : state) {
+    (void)_;
+    (void)_;
     std::vector<KeystoneMessage> messages;
     messages.reserve(static_cast<size_t>(message_count));
 

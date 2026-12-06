@@ -10,16 +10,15 @@ security scanning of the Keystone HMAS (Hierarchical Multi-Agent System) codebas
 - **`_required.yml`** emits the baseline required contexts, including lint,
   build, test, package, security, schema, and dependency-version checks.
 - **`extras.yml`** emits the separately required `coverage` context and advisory
-  benchmark/NATS checks. Only coverage runs for merge-group events.
-- **`release-please.yml`** manages releases after pushes to `main`. For a
-  merge-group event, mutating release jobs are skipped and the required `release`
-  gate validates repository release metadata instead.
-- **`profiling-weekly.yml`** is scheduled/manual and is not a merge gate.
+  benchmark/NATS checks.
+- **`release-please.yml`** manages releases after pushes to `main`.
 
-The first three workflows support `merge_group` with only the
-`checks_requested` activity type because they supply contexts required by the
-live `main` rulesets. The event is additive: existing push, pull-request, manual,
-and scheduled behavior remains unchanged.
+The live baseline also requires `_required.yml`'s `install` job; the complete
+context list is recorded in the quality-gates guide below.
+
+The required and extras workflows execute their real jobs for both pull-request
+and `merge_group/checks_requested` commits. Event-and-SHA-scoped concurrency
+keeps those independent validation runs from cancelling one another.
 
 ## Workflow Details
 
@@ -206,14 +205,19 @@ All workflows run on:
 
 ### Merge Queue
 
-Required-context workflows also run for `merge_group/checks_requested`. GitHub
-creates that event against the speculative group ref, allowing all required
-checks to validate the exact commit group that would reach `main`.
+`_required.yml` and `extras.yml` both run for `merge_group/checks_requested`.
+GitHub creates that event against the speculative group ref, and every live
+required context is re-emitted by the same real producers that validate pull
+requests.
 
-The repository-owned workflows are queue-ready, but queue activation is a
-separate post-merge administration step. See
-[CI/CD Quality Gates](../../docs/CICD_QUALITY_GATES.md#merge-queue-activation)
-for the preserved required-context baseline and approved queue policy.
+Queue activation and any required-context cutover remain separate post-merge
+administration steps. The active queue currently uses `HEADGREEN`; this
+producer change does not mutate it.
+[Keystone #671](https://github.com/HomericIntelligence/Keystone/issues/671)
+owns the live emit-before-require cutover, full ruleset read-back, and rollback
+evidence. See
+[CI/CD Quality Gates](../../docs/CICD_QUALITY_GATES.md#merge-queue-verification)
+for the observed live state and ownership boundary.
 
 ### Push Events
 

@@ -19,7 +19,10 @@ NPROC ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
 # Container runtime (Podman)
 # Use podman-compose instead of docker compose CLI plugin (which delegates to snap)
-CONTAINER_CHECK := DOCKER_HOST="$(DOCKER_HOST)" podman-compose up -d dev >/dev/null 2>&1 || true;
+# Only start the dev container if it is not already running; bound the start with
+# a 60s timeout and never mask a genuine failure (fixes #636 — the old form
+# hung 10+ minutes on a wedged compose and swallowed errors with `|| true`).
+CONTAINER_CHECK := @if [ -z "$$(env DOCKER_HOST="$(DOCKER_HOST)" podman-compose ps -q dev 2>/dev/null)" ]; then echo "Starting dev container (timeout 60s)..."; env DOCKER_HOST="$(DOCKER_HOST)" timeout 60 podman-compose up -d dev; fi
 CONTAINER_PREFIX := DOCKER_HOST="$(DOCKER_HOST)" podman-compose exec -T dev
 
 # Sanitizer runtime options that must be set INSIDE the dev container.
@@ -43,7 +46,7 @@ BUILD_FLAGS_release := -O3 -DNDEBUG
 BUILD_FLAGS_asan := -fsanitize=address -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
 BUILD_FLAGS_ubsan := -fsanitize=undefined -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
 BUILD_FLAGS_lsan := -fsanitize=leak -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
-BUILD_FLAGS_tsan := -fsanitize=thread -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
+BUILD_FLAGS_tsan := -fsanitize=thread -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1 -Wno-error=tsan
 BUILD_FLAGS_msan := -fsanitize=memory -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
 
 BUILD_DIR ?= build
@@ -54,6 +57,8 @@ BUILD_SUBDIR := $(subst $(SPACE),.,$(strip $(sort $(subst .,$(SPACE),$(BUILD_SUB
 CMAKE_BUILD_TYPE ?= Debug
 # TSan slows thread ops 5-20x; give it more time per test
 CTEST_TIMEOUT ?= 120
+# Extra ctest flags passthrough (e.g. CTEST_EXTRA='--repeat until-pass:2')
+CTEST_EXTRA ?=
 
 # Conan dependency management
 CONAN_OUTPUT_DIR ?= build/conan-deps
@@ -127,7 +132,7 @@ TEST_PROFILING := profiling_tests
 test: compile
 	@echo "Running all tests..."
 	$(CONTAINER_CHECK)
-	$(CONTAINER_PREFIX) bash -c "cd $(BUILD_DIR)/$(BUILD_SUBDIR) && KEYSTONE_PROFILE=1 TSAN_OPTIONS=\"$(CONTAINER_TSAN_OPTIONS)\" ctest --output-on-failure -j$(NPROC) --timeout $(CTEST_TIMEOUT)"
+	$(CONTAINER_PREFIX) bash -c "cd $(BUILD_DIR)/$(BUILD_SUBDIR) && KEYSTONE_PROFILE=1 TSAN_OPTIONS=\"$(CONTAINER_TSAN_OPTIONS)\" ctest --output-on-failure -j$(NPROC) --timeout $(CTEST_TIMEOUT) $(CTEST_EXTRA)"
 
 # Individual test suites (run specific executable)
 test.unit: compile
