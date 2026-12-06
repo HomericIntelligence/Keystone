@@ -86,8 +86,13 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 # `make deps` in the lint/coverage jobs with "conan: executable file not found"
 # (exit 127). UV_PYTHON_INSTALL_DIR keeps uv's downloaded CPython out of
 # /root/.local (mode 0700) so the non-root compose `user:` can reach it.
+# UV_PYTHON_PREFERENCE=only-managed forces uv to install its own CPython under
+# UV_PYTHON_INSTALL_DIR even when the base image already ships a matching
+# system interpreter (ubuntu 25.10 ships python3.13), keeping /opt/uv-python
+# present for the chmod below and the build deterministic across bases.
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+    UV_PYTHON_PREFERENCE=only-managed \
     PATH="/opt/venv/bin:$PATH"
 
 # Create workspace directory with proper permissions
