@@ -1,10 +1,10 @@
-#include "concurrency/work_stealing_scheduler.hpp"
+#include <gtest/gtest.h>
 
 #include <atomic>
 #include <chrono>
 #include <thread>
 
-#include <gtest/gtest.h>
+#include "concurrency/work_stealing_scheduler.hpp"
 
 using namespace keystone::concurrency;
 
@@ -15,7 +15,7 @@ TEST(CPUAffinityTest, EnableCPUAffinity) {
   scheduler.start();
 
   // Submit some work to ensure workers are running
-  std::atomic<int> counter{0};
+  std::atomic<int32_t> counter{0};
   for (int32_t i = 0; i < 100; ++i) {
     scheduler.submit([&counter]() {
       counter.fetch_add(1, std::memory_order_relaxed);
@@ -38,9 +38,10 @@ TEST(CPUAffinityTest, DisabledByDefault) {
   WorkStealingScheduler scheduler(2);  // affinity disabled by default
   scheduler.start();
 
-  std::atomic<int> counter{0};
+  std::atomic<int32_t> counter{0};
   for (int32_t i = 0; i < 50; ++i) {
-    scheduler.submit([&counter]() { counter.fetch_add(1, std::memory_order_relaxed); });
+    scheduler.submit(
+        [&counter]() { counter.fetch_add(1, std::memory_order_relaxed); });
   }
 
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -57,9 +58,10 @@ TEST(CPUAffinityTest, MoreWorkersThanCores) {
   WorkStealingScheduler scheduler(num_workers, true);
   scheduler.start();
 
-  std::atomic<int> counter{0};
+  std::atomic<int32_t> counter{0};
   for (size_t i = 0; i < 100; ++i) {
-    scheduler.submit([&counter]() { counter.fetch_add(1, std::memory_order_relaxed); });
+    scheduler.submit(
+        [&counter]() { counter.fetch_add(1, std::memory_order_relaxed); });
   }
 
   std::this_thread::sleep_for(std::chrono::milliseconds(200));

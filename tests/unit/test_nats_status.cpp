@@ -1,10 +1,10 @@
-#include "monitoring/nats_status.hpp"
+#include <gtest/gtest.h>
 
 #include <atomic>
 #include <thread>
 #include <vector>
 
-#include <gtest/gtest.h>
+#include "monitoring/nats_status.hpp"
 
 using keystone::monitoring::NatsConnectionState;
 using keystone::monitoring::NatsStatusTracker;
@@ -77,15 +77,16 @@ TEST(NatsStatusTrackerTest, MultipleSetConnectedUpdatesTimestamp) {
 TEST(NatsStatusTrackerTest, ConcurrentStateUpdatesAreSafe) {
   NatsStatusTracker tracker;
   std::atomic<bool> start{false};
-  constexpr int kThreads = 8;
-  constexpr int kIters = 200;
+  constexpr int32_t kThreads = 8;
+  constexpr int32_t kIters = 200;
 
   std::vector<std::thread> threads;
   threads.reserve(kThreads);
-  for (int i = 0; i < kThreads; ++i) {
+  for (int32_t i = 0; i < kThreads; ++i) {
     threads.emplace_back([&tracker, &start, i]() {
-      while (!start.load()) {}
-      for (int j = 0; j < kIters; ++j) {
+      while (!start.load()) {
+      }
+      for (int32_t j = 0; j < kIters; ++j) {
         switch ((i + j) % 3) {
           case 0:
             tracker.setConnected();
@@ -109,6 +110,7 @@ TEST(NatsStatusTrackerTest, ConcurrentStateUpdatesAreSafe) {
   }
   // No crash == pass; state must be one of the valid enum values
   NatsConnectionState st = tracker.state();
-  EXPECT_TRUE(st == NatsConnectionState::kConnected || st == NatsConnectionState::kDisconnected ||
+  EXPECT_TRUE(st == NatsConnectionState::kConnected ||
+              st == NatsConnectionState::kDisconnected ||
               st == NatsConnectionState::kReconnecting);
 }

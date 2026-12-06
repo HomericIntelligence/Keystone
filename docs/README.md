@@ -1,6 +1,6 @@
-# ProjectKeystone Documentation
+# Keystone Documentation
 
-Welcome to the ProjectKeystone Hierarchical Multi-Agent System (HMAS) documentation.
+Welcome to the Keystone Hierarchical Multi-Agent System (HMAS) documentation.
 
 ## Quick Navigation
 
@@ -16,12 +16,12 @@ Welcome to the ProjectKeystone Hierarchical Multi-Agent System (HMAS) documentat
 
 ## Getting Started
 
-### New to ProjectKeystone?
+### New to Keystone?
 
-Start here to understand what ProjectKeystone is and how to build it.
+Start here to understand what Keystone is and how to build it.
 
 - **[Main README](../README.md)** - Project overview, quick start, and build instructions
-- **[CLAUDE.md](../CLAUDE.md)** - Comprehensive project guide for Claude Code AI
+- **[AGENTS.md](../AGENTS.md)** - Comprehensive project guide for Claude Code AI
 - **[Installation Verification](verify-installation.md)** - Step-by-step installation guide
 
 ### Quick Start
@@ -229,7 +229,7 @@ Automation scripts for common development tasks (see `../scripts/`):
 
 ### Completed Phases
 
-ProjectKeystone follows a phased TDD approach. Each phase builds incrementally on the previous.
+Keystone follows a phased TDD approach. Each phase builds incrementally on the previous.
 
 #### Core System (Phases 1-5)
 
@@ -260,6 +260,7 @@ ProjectKeystone follows a phased TDD approach. Each phase builds incrementally o
 - **[Phase 8 Progress](PHASE_8_PROGRESS.md)** - Development progress tracker
 
 **Phase 8 Features** (optional, disabled by default):
+
 - gRPC-based distributed communication
 - Protocol Buffers message serialization
 - YAML task specification format
@@ -269,6 +270,7 @@ ProjectKeystone follows a phased TDD approach. Each phase builds incrementally o
 - Docker Compose multi-node deployment
 
 **Phase 8 Documentation**:
+
 - **[Network Protocol](NETWORK_PROTOCOL.md)** - gRPC API specification
 - **[YAML Specification](YAML_SPECIFICATION.md)** - YAML task format
 
@@ -291,6 +293,7 @@ ProjectKeystone follows a phased TDD approach. Each phase builds incrementally o
 **Current Phase**: Phase 9 (Enhanced Testing & Quality)
 
 **Metrics**:
+
 - Line Coverage: 86.2% (target: ≥95%)
 - Function Coverage: 88.5% (target: ≥90%)
 - Tests: 329 tests (325/329 passing - 98.8%)
@@ -301,7 +304,7 @@ ProjectKeystone follows a phased TDD approach. Each phase builds incrementally o
 
 ### External Links
 
-- **[GitHub Repository](https://github.com/mvillmow/ProjectKeystone)**
+- **[GitHub Repository](https://github.com/mvillmow/Keystone)**
 - **[CI/CD Workflows](../.github/workflows/)** - GitHub Actions workflows
 
 ### Technology Stack
@@ -314,7 +317,8 @@ ProjectKeystone follows a phased TDD approach. Each phase builds incrementally o
 
 ### Contributing
 
-See [CLAUDE.md](../CLAUDE.md#development-workflow) for:
+See [AGENTS.md](../AGENTS.md#development-workflow) for:
+
 - Development workflow
 - TDD approach
 - Git workflow and branching
@@ -370,11 +374,11 @@ If you find missing or incorrect documentation:
 
 ### Development Questions
 
-- Review [CLAUDE.md](../CLAUDE.md) for comprehensive project context
+- Review [AGENTS.md](../AGENTS.md) for comprehensive project context
 - Check [Testing Strategy](plan/testing-strategy.md) for testing questions
 - See [Build System](plan/build-system.md) for build issues
 - Review [CI/CD Quality Gates](CICD_QUALITY_GATES.md) for quality standards
 
 ---
 
-**Welcome to ProjectKeystone!** 🚀
+**Welcome to Keystone!** 🚀

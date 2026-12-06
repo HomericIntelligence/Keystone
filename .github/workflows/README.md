@@ -1,66 +1,24 @@
-# ProjectKeystone CI/CD Workflows
+# Keystone CI/CD Workflows
 
 This directory contains GitHub Actions workflows for automated testing, building, and
-security scanning of the ProjectKeystone HMAS (Hierarchical Multi-Agent System) codebase.
+security scanning of the Keystone HMAS (Hierarchical Multi-Agent System) codebase.
 
 ## Workflow Overview
 
-### Tier 1: Fast Checks (2-5 minutes)
+### Current Workflows
 
-These workflows run on every PR and provide quick feedback:
+- **`_required.yml`** emits the baseline required contexts, including lint,
+  build, test, package, security, schema, and dependency-version checks.
+- **`extras.yml`** emits the separately required `coverage` context and advisory
+  benchmark/NATS checks.
+- **`release-please.yml`** manages releases after pushes to `main`.
 
-- **pre-commit.yml** - Code formatting and linting
-  - Runs pre-commit hooks (clang-format, cmake-format)
-  - C++ formatting validation with clang-format-14
-  - Static analysis with clang-tidy and cppcheck
-  - **Triggers**: PR, push to main, manual
-  - **Timeout**: 10-15 minutes
+The live baseline also requires `_required.yml`'s `install` job; the complete
+context list is recorded in the quality-gates guide below.
 
-- **unit-tests.yml** - Unit test execution
-  - Builds test environment in Docker
-  - Runs Google Test (GTest) unit tests
-  - Generates coverage reports with gcovr
-  - **Triggers**: PR, push to main, manual
-  - **Timeout**: 15 minutes
-  - **Artifacts**: Test results, coverage reports
-
-### Tier 2: Comprehensive Checks (5-15 minutes)
-
-These workflows provide deeper validation:
-
-- **build-validation.yml** - Docker build verification
-  - Builds all Docker stages (builder, runtime, development)
-  - Validates native CMake builds
-  - Runs smoke tests
-  - **Triggers**: PR, push to main, manual
-  - **Timeout**: 20 minutes
-  - **Artifacts**: Build manifests, build reports
-
-- **integration-tests.yml** - E2E test suites
-  - Runs phase-specific E2E tests (Phase 1-4)
-  - Tests full agent hierarchy delegation
-  - Matrix strategy for parallel execution
-  - **Triggers**: PR, push to main, manual
-  - **Timeout**: 20 minutes
-  - **Artifacts**: Test results, integration reports
-
-- **security-scan.yml** - Security vulnerability scanning
-  - Secret detection with Gitleaks
-  - SAST scanning with Semgrep
-  - CodeQL analysis for C++
-  - Dependency and supply chain scanning
-  - **Triggers**: PR, push to main, weekly schedule, manual
-  - **Timeout**: 15-20 minutes
-  - **Artifacts**: Security reports, SARIF files
-
-- **sanitizers.yml** - Runtime error detection
-  - AddressSanitizer (ASan) for memory errors
-  - UndefinedBehaviorSanitizer (UBSan) for undefined behavior
-  - ThreadSanitizer (TSan) for data races
-  - MemorySanitizer (MSan) on manual trigger
-  - **Triggers**: PR, push to main, manual
-  - **Timeout**: 20-30 minutes
-  - **Artifacts**: Sanitizer logs and reports
+The required and extras workflows execute their real jobs for both pull-request
+and `merge_group/checks_requested` commits. Event-and-SHA-scoped concurrency
+keeps those independent validation runs from cancelling one another.
 
 ## Workflow Details
 
@@ -245,9 +203,26 @@ All workflows run on:
 - PR synchronized (new commits)
 - PR reopened
 
+### Merge Queue
+
+`_required.yml` and `extras.yml` both run for `merge_group/checks_requested`.
+GitHub creates that event against the speculative group ref, and every live
+required context is re-emitted by the same real producers that validate pull
+requests.
+
+Queue activation and any required-context cutover remain separate post-merge
+administration steps. The active queue currently uses `HEADGREEN`; this
+producer change does not mutate it.
+[Keystone #671](https://github.com/HomericIntelligence/Keystone/issues/671)
+owns the live emit-before-require cutover, full ruleset read-back, and rollback
+evidence. See
+[CI/CD Quality Gates](../../docs/CICD_QUALITY_GATES.md#merge-queue-verification)
+for the observed live state and ownership boundary.
+
 ### Push Events
 
-All workflows run on pushes to `main` branch
+The required, extras, and release workflows run on pushes to `main`; required
+and extras retain their existing `develop` and `claude/**` push behavior.
 
 ### Scheduled
 
@@ -255,7 +230,7 @@ All workflows run on pushes to `main` branch
 
 ### Manual
 
-All workflows support `workflow_dispatch` for manual triggering
+All workflows support `workflow_dispatch` for manual triggering.
 
 ## Artifacts and Retention
 
@@ -393,27 +368,22 @@ pre-commit run clang-format --all-files
 ### Running Tests Locally
 
 ```bash
-# Build and run tests in Docker
-docker-compose up test
+# Build and run tests via Podman
+podman compose up test
 
 # Or in development container
-docker-compose up -d dev
-docker-compose exec dev bash
+podman compose up -d dev
+podman compose exec dev bash
 cd build && ctest --output-on-failure
 ```
 
 ### Running Builds Locally
 
 ```bash
-# Build specific Docker target
-docker build --target builder -t projectkeystone:builder .
-docker build --target runtime -t projectkeystone:runtime .
-docker build --target development -t projectkeystone:dev .
-
-# Native build
-mkdir -p build && cd build
-cmake -G Ninja -DCMAKE_BUILD_TYPE=Debug ..
-ninja
+# Build specific Containerfile target
+podman build --target builder -t keystone:builder .
+podman build --target runtime -t keystone:runtime .
+podman build --target development -t keystone:dev .
 ```
 
 ### Running Security Scans Locally
@@ -435,14 +405,14 @@ cppcheck --enable=all --suppress=missingIncludeSystem -I include src/
 # ASan + UBSan
 docker build \
   --build-arg CMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
-  -t projectkeystone:asan .
-docker run --rm projectkeystone:asan
+  -t keystone:asan .
+docker run --rm keystone:asan
 
 # TSan
 docker build \
   --build-arg CMAKE_CXX_FLAGS="-fsanitize=thread -g" \
-  -t projectkeystone:tsan .
-docker run --rm projectkeystone:tsan
+  -t keystone:tsan .
+docker run --rm keystone:tsan
 
 # Native build with sanitizers
 mkdir -p build-asan && cd build-asan
@@ -532,4 +502,4 @@ For workflow issues:
 
 **Last Updated**: 2025-11-18
 **Workflow Version**: 1.0
-**Project**: ProjectKeystone HMAS (C++20)
+**Project**: Keystone HMAS (C++20)

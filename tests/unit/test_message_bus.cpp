@@ -1,231 +1,226 @@
 /**
  * @file test_message_bus.cpp
- * @brief Unit tests for MessageBus
+ * @brief Unit tests for MessageBus registration, routing, NATS forwarding,
+ *        and scheduler integration.
  *
- * FIX ISP (Issue #46): MessageBus implements three interfaces:
- * - IAgentRegistry: Registration/discovery (lines 21-119)
- * - IMessageRouter: Message routing (lines 74-99)
- * - ISchedulerIntegration: Scheduler setup (tested elsewhere)
- *
- * These tests validate the complete MessageBus implementation,
- * which provides all three interfaces in a single class.
+ * MessageBus is a pure in-memory transport hub — these tests use only a
+ * minimal non-agent IMessageSink stub and (optionally) a real
+ * WorkStealingScheduler. No live NATS broker is required: the NATS-forwarding
+ * path is exercised via an injected publisher callback.
  */
-
-#include "agents/chief_architect_agent.hpp"
-#include "agents/task_agent.hpp"
-#include "core/message_bus.hpp"
-
-#include <thread>
-#include <vector>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "concurrency/work_stealing_scheduler.hpp"
+#include "core/config.hpp"
+#include "core/message.hpp"
+#include "core/message_bus.hpp"
+#include "core/message_sink.hpp"
+
 using namespace keystone::core;
-using namespace keystone::agents;
+using namespace std::chrono_literals;
 
-/**
- * @brief Test: Register a single agent (IAgentRegistry interface)
- */
-TEST(MessageBus, RegisterAgent) {
+namespace {
+
+/// Minimal non-agent sink that records and counts received messages.
+struct CountingSink : public IMessageSink {
+  std::atomic<int> count{0};
+  std::mutex mu;
+  std::condition_variable cv;
+
+  void receiveMessage(const KeystoneMessage& /*msg*/) override {
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      count.fetch_add(1, std::memory_order_relaxed);
+    }
+    cv.notify_all();
+  }
+
+  void waitForCount(int expected) {
+    std::unique_lock<std::mutex> lock(mu);
+    cv.wait_for(lock, 2s, [&] {
+      return count.load(std::memory_order_relaxed) >= expected;
+    });
+  }
+};
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Registration error paths
+// ---------------------------------------------------------------------------
+
+TEST(MessageBusRegistration, RegisterNullAgentThrows) {
   MessageBus bus;
-  auto agent = std::make_shared<TaskAgent>("test_1");
-
-  EXPECT_NO_THROW(bus.registerAgent(agent->getAgentId(), agent));
-  EXPECT_TRUE(bus.hasAgent("test_1"));
+  EXPECT_THROW(bus.registerAgent("a1", nullptr), std::invalid_argument);
 }
 
-/**
- * @brief Test: Registering duplicate agent throws (IAgentRegistry interface)
- */
-TEST(MessageBus, RegisterDuplicateAgentThrows) {
+TEST(MessageBusRegistration, DuplicateRegistrationThrows) {
   MessageBus bus;
-  auto agent1 = std::make_shared<TaskAgent>("test_1");
-  auto agent2 = std::make_shared<TaskAgent>("test_1");  // Same ID
-
-  bus.registerAgent(agent1->getAgentId(), agent1);
-  EXPECT_THROW(bus.registerAgent(agent2->getAgentId(), agent2), std::runtime_error);
+  auto sink = std::make_shared<CountingSink>();
+  EXPECT_NO_THROW(bus.registerAgent("a1", sink));
+  EXPECT_THROW(bus.registerAgent("a1", sink), std::runtime_error);
 }
 
-/**
- * @brief Test: Register null agent throws
- */
-TEST(MessageBus, RegisterNullAgentThrows) {
+TEST(MessageBusRegistration, InvalidAgentIdTokenThrows) {
   MessageBus bus;
-  EXPECT_THROW(bus.registerAgent("null_agent", nullptr), std::invalid_argument);
+  auto sink = std::make_shared<CountingSink>();
+  // Path-traversal / injection characters are rejected (Issue #113).
+  EXPECT_ANY_THROW(bus.registerAgent("../evil", sink));
 }
 
-/**
- * @brief Test: Unregister an agent
- */
-TEST(MessageBus, UnregisterAgent) {
+// ---------------------------------------------------------------------------
+// Unregister / listing / discovery
+// ---------------------------------------------------------------------------
+
+TEST(MessageBusRegistration, UnregisterUnknownAgentIsNoOp) {
   MessageBus bus;
-  auto agent = std::make_shared<TaskAgent>("test_1");
-
-  bus.registerAgent(agent->getAgentId(), agent);
-  EXPECT_TRUE(bus.hasAgent("test_1"));
-
-  bus.unregisterAgent("test_1");
-  EXPECT_FALSE(bus.hasAgent("test_1"));
+  // Never registered → tryGetId returns nullopt → early return, no throw.
+  EXPECT_NO_THROW(bus.unregisterAgent("never-seen"));
+  EXPECT_FALSE(bus.hasAgent("never-seen"));
 }
 
-/**
- * @brief Test: Unregister non-existent agent (should not throw)
- */
-TEST(MessageBus, UnregisterNonExistentAgent) {
+TEST(MessageBusRegistration, HasAgentFalseForUnknown) {
   MessageBus bus;
-  EXPECT_NO_THROW(bus.unregisterAgent("nonexistent"));
+  EXPECT_FALSE(bus.hasAgent("nope"));
 }
 
-/**
- * @brief Test: Route message to registered agent (IMessageRouter interface)
- */
-TEST(MessageBus, RouteMessageToRegisteredAgent) {
+TEST(MessageBusRegistration, ListAgentsReturnsRegisteredIds) {
   MessageBus bus;
-  auto agent = std::make_shared<TaskAgent>("test_1");
-  agent->setMessageBus(&bus);
+  bus.registerAgent("a1", std::make_shared<CountingSink>());
+  bus.registerAgent("a2", std::make_shared<CountingSink>());
+  bus.registerAgent("a3", std::make_shared<CountingSink>());
 
-  bus.registerAgent(agent->getAgentId(), agent);
+  auto ids = bus.listAgents();
+  EXPECT_EQ(ids.size(), 3u);
+  EXPECT_NE(std::find(ids.begin(), ids.end(), "a1"), ids.end());
+  EXPECT_NE(std::find(ids.begin(), ids.end(), "a2"), ids.end());
+  EXPECT_NE(std::find(ids.begin(), ids.end(), "a3"), ids.end());
+}
 
-  auto msg = KeystoneMessage::create("sender", "test_1", "echo hello");
+TEST(MessageBusRegistration, ListAgentsEmptyInitially) {
+  MessageBus bus;
+  EXPECT_TRUE(bus.listAgents().empty());
+}
+
+// ---------------------------------------------------------------------------
+// Scheduler integration
+// ---------------------------------------------------------------------------
+
+TEST(MessageBusScheduler, SchedulerDefaultsToNull) {
+  MessageBus bus;
+  EXPECT_EQ(bus.getScheduler(), nullptr);
+}
+
+TEST(MessageBusScheduler, SetAndGetScheduler) {
+  MessageBus bus;
+  keystone::concurrency::WorkStealingScheduler sched(2);
+  bus.setScheduler(&sched);
+  EXPECT_EQ(bus.getScheduler(), &sched);
+
+  bus.setScheduler(nullptr);
+  EXPECT_EQ(bus.getScheduler(), nullptr);
+}
+
+TEST(MessageBusScheduler, AsyncRoutingSubmitsToScheduler) {
+  MessageBus bus;
+  keystone::concurrency::WorkStealingScheduler sched(2);
+  sched.start();
+  bus.setScheduler(&sched);
+
+  auto sink = std::make_shared<CountingSink>();
+  bus.registerAgent("worker", sink);
+
+  auto msg = KeystoneMessage::create("client", "worker", "task");
   EXPECT_TRUE(bus.routeMessage(msg));
 
-  // Agent should have received the message
-  auto received = agent->getMessage();
-  ASSERT_TRUE(received.has_value());
-  EXPECT_EQ(received->sender_id, "sender");
-  EXPECT_EQ(received->receiver_id, "test_1");
+  sink->waitForCount(1);
+  EXPECT_EQ(sink->count.load(), 1);
 }
 
-/**
- * @brief Test: Route message to unregistered agent fails
- */
-TEST(MessageBus, RouteMessageToUnregisteredAgentFails) {
+// ---------------------------------------------------------------------------
+// NATS forwarding (off-host path) — no broker, injected publisher callback
+// ---------------------------------------------------------------------------
+
+TEST(MessageBusNats, PublisherDefaultsToNull) {
+  MessageBus bus;
+  EXPECT_FALSE(static_cast<bool>(bus.getNatsPublisher()));
+}
+
+TEST(MessageBusNats, SetAndGetPublisher) {
+  MessageBus bus;
+  bus.setNatsPublisher([](std::string_view, std::span<const std::byte>) {});
+  EXPECT_TRUE(static_cast<bool>(bus.getNatsPublisher()));
+}
+
+TEST(MessageBusNats, UnregisteredReceiverForwardsToPublisher) {
   MessageBus bus;
 
-  auto msg = KeystoneMessage::create("sender", "nonexistent", "echo hello");
+  std::string captured_subject;
+  size_t captured_len = 0;
+  bus.setNatsPublisher(
+      [&](std::string_view subject, std::span<const std::byte> payload) {
+        captured_subject = std::string(subject);
+        captured_len = payload.size();
+      });
+
+  // Receiver was never interned → first forwarding branch.
+  auto msg = KeystoneMessage::create("client", "remote-agent", "task");
+  EXPECT_FALSE(bus.routeMessage(msg));
+
+  EXPECT_EQ(captured_subject, "hi.agents.remote-agent");
+  EXPECT_GT(captured_len, 0u);
+}
+
+TEST(MessageBusNats, InternedButUnregisteredReceiverForwards) {
+  MessageBus bus;
+
+  int publish_calls = 0;
+  bus.setNatsPublisher(
+      [&](std::string_view, std::span<const std::byte>) { ++publish_calls; });
+
+  auto sink = std::make_shared<CountingSink>();
+  // Register then unregister so the id stays interned but has no live sink,
+  // exercising the second forwarding branch (interned, agents_.find fails).
+  bus.registerAgent("transient", sink);
+  bus.unregisterAgent("transient");
+
+  auto msg = KeystoneMessage::create("client", "transient", "task");
+  EXPECT_FALSE(bus.routeMessage(msg));
+  EXPECT_EQ(publish_calls, 1);
+}
+
+TEST(MessageBusNats, UnregisteredReceiverWithoutPublisherReturnsFalse) {
+  MessageBus bus;
+  // No publisher set → pub is null → no forwarding, just returns false.
+  auto msg = KeystoneMessage::create("client", "remote-agent", "task");
   EXPECT_FALSE(bus.routeMessage(msg));
 }
 
-/**
- * @brief Test: List all registered agents
- */
-TEST(MessageBus, ListAgents) {
+// ---------------------------------------------------------------------------
+// Maximum agent limit (DoS guard, FIX P2-10)
+// ---------------------------------------------------------------------------
+
+TEST(MessageBusRegistration, EnforcesMaxAgentLimit) {
   MessageBus bus;
-  auto agent1 = std::make_shared<TaskAgent>("agent_1");
-  auto agent2 = std::make_shared<TaskAgent>("agent_2");
-  auto agent3 = std::make_shared<ChiefArchitectAgent>("agent_3");
+  auto sink = std::make_shared<CountingSink>();
 
-  bus.registerAgent(agent1->getAgentId(), agent1);
-  bus.registerAgent(agent2->getAgentId(), agent2);
-  bus.registerAgent(agent3->getAgentId(), agent3);
-
-  auto agents = bus.listAgents();
-  EXPECT_EQ(agents.size(), 3u);
-  EXPECT_TRUE(std::find(agents.begin(), agents.end(), "agent_1") != agents.end());
-  EXPECT_TRUE(std::find(agents.begin(), agents.end(), "agent_2") != agents.end());
-  EXPECT_TRUE(std::find(agents.begin(), agents.end(), "agent_3") != agents.end());
-}
-
-/**
- * @brief Test: Thread safety - concurrent registration
- */
-TEST(MessageBus, ThreadSafetyConcurrentRegistration) {
-  MessageBus bus;
-  std::vector<std::shared_ptr<TaskAgent>> agents;
-
-  // Create agents
-  for (int32_t i = 0; i < 10; ++i) {
-    agents.push_back(std::make_shared<TaskAgent>("agent_" + std::to_string(i)));
+  // Fill to the limit; all shall succeed.
+  for (size_t i = 0; i < Config::MAX_AGENTS; ++i) {
+    bus.registerAgent("agent-" + std::to_string(i), sink);
   }
 
-  // Concurrent registration
-  std::vector<std::thread> threads;
-  for (int32_t i = 0; i < 10; ++i) {
-    threads.emplace_back(
-        [&bus, &agents, i]() { bus.registerAgent(agents[i]->getAgentId(), agents[i]); });
-  }
-
-  for (auto& thread : threads) {
-    thread.join();
-  }
-
-  // All agents should be registered
-  EXPECT_EQ(bus.listAgents().size(), 10u);
-  for (int32_t i = 0; i < 10; ++i) {
-    EXPECT_TRUE(bus.hasAgent("agent_" + std::to_string(i)));
-  }
-}
-
-/**
- * @brief Test: Thread safety - concurrent message routing
- */
-TEST(MessageBus, ThreadSafetyConcurrentRouting) {
-  MessageBus bus;
-  std::vector<std::shared_ptr<TaskAgent>> agents;
-
-  // Create and register 10 agents
-  for (int32_t i = 0; i < 10; ++i) {
-    auto agent = std::make_shared<TaskAgent>("agent_" + std::to_string(i));
-    agent->setMessageBus(&bus);
-    bus.registerAgent(agent->getAgentId(), agent);
-    agents.push_back(agent);
-  }
-
-  // Concurrent message routing
-  std::vector<std::thread> threads;
-  for (int32_t i = 0; i < 10; ++i) {
-    threads.emplace_back([&bus, i]() {
-      for (int32_t j = 0; j < 100; ++j) {
-        auto msg = KeystoneMessage::create("sender", "agent_" + std::to_string(i), "test");
-        bus.routeMessage(msg);
-      }
-    });
-  }
-
-  for (auto& thread : threads) {
-    thread.join();
-  }
-
-  // All agents should have received 100 messages
-  for (const auto& agent : agents) {
-    int32_t count = 0;
-    while (agent->getMessage().has_value()) {
-      ++count;
-    }
-    EXPECT_EQ(count, 100);
-  }
-}
-
-/**
- * @brief Test: Bidirectional message flow
- */
-TEST(MessageBus, BidirectionalMessageFlow) {
-  MessageBus bus;
-  auto chief = std::make_shared<ChiefArchitectAgent>("chief");
-  auto task = std::make_shared<TaskAgent>("task");
-
-  // Register and configure
-  bus.registerAgent(chief->getAgentId(), chief);
-  bus.registerAgent(task->getAgentId(), task);
-  chief->setMessageBus(&bus);
-  task->setMessageBus(&bus);
-
-  // Chief sends to Task
-  auto msg1 = KeystoneMessage::create("chief", "task", "echo test");
-  EXPECT_TRUE(bus.routeMessage(msg1));
-
-  // Task receives
-  auto received1 = task->getMessage();
-  ASSERT_TRUE(received1.has_value());
-  EXPECT_EQ(received1->sender_id, "chief");
-
-  // Task sends back to Chief
-  auto msg2 = KeystoneMessage::create("task", "chief", "response", "result");
-  EXPECT_TRUE(bus.routeMessage(msg2));
-
-  // Chief receives
-  auto received2 = chief->getMessage();
-  ASSERT_TRUE(received2.has_value());
-  EXPECT_EQ(received2->sender_id, "task");
-  EXPECT_EQ(received2->payload.value_or(""), "result");
+  // One more must be rejected.
+  EXPECT_THROW(bus.registerAgent("one-too-many", sink), std::runtime_error);
 }

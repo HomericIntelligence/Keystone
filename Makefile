@@ -1,4 +1,4 @@
-# ProjectKeystone Makefile
+# Keystone Makefile
 # Simple build system with debug, release, and asan modes
 # Artifacts stored in build/debug, build/release, build/debug.asan, build/release.asan
 #
@@ -17,23 +17,37 @@
 # Number of processors for parallel builds
 NPROC ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
-# Docker mode detection
-ifeq ($(NATIVE),1)
-    DOCKER_CHECK :=
-    DOCKER_PREFIX :=
-else
-    DOCKER_CHECK := docker-compose up -d dev >/dev/null 2>&1 || true;
-    DOCKER_PREFIX := docker-compose exec -T dev 
-endif
+# Container runtime (Podman)
+# Use podman-compose instead of docker compose CLI plugin (which delegates to snap)
+# Only start the dev container if it is not already running; bound the start with
+# a 60s timeout and never mask a genuine failure (fixes #636 — the old form
+# hung 10+ minutes on a wedged compose and swallowed errors with `|| true`).
+CONTAINER_CHECK := @if [ -z "$$(env DOCKER_HOST="$(DOCKER_HOST)" podman-compose ps -q dev 2>/dev/null)" ]; then echo "Starting dev container (timeout 60s)..."; env DOCKER_HOST="$(DOCKER_HOST)" timeout 60 podman-compose up -d dev; fi
+CONTAINER_PREFIX := DOCKER_HOST="$(DOCKER_HOST)" podman-compose exec -T dev
+
+# Sanitizer runtime options that must be set INSIDE the dev container.
+# `podman-compose exec` does NOT forward the host's TSAN_OPTIONS into the
+# container, so a TSAN_OPTIONS set on the CI runner (pointing at a host path
+# like $GITHUB_WORKSPACE/tsan.supp) never reaches ctest, leaving the
+# moodycamel::ConcurrentQueue suppressions in tsan.supp unloaded and failing
+# tests on benign internal queue races (e.g. SimulationCornerCaseTest.MessageFlood).
+# The repo is mounted at /workspace (see docker-compose.yml), so reference the
+# suppression file by its in-container path. second_deadlock_stack=1 mirrors the
+# CI default. Set unconditionally — harmless for non-TSan builds, which ignore it.
+CONTAINER_TSAN_OPTIONS := suppressions=/workspace/tsan.supp:second_deadlock_stack=1
 
 # Compiler flags
 BUILD_FLAGS_debug := -O0 -g -D_DEBUG
 BUILD_FLAGS_release := -O3 -DNDEBUG
-BUILD_FLAGS_asan := -fsanitize=address -fno-omit-frame-pointer
-BUILD_FLAGS_ubsan := -fsanitize=undefined -fno-omit-frame-pointer
-BUILD_FLAGS_lsan := -fsanitize=leak -fno-omit-frame-pointer
-BUILD_FLAGS_tsan := -fsanitize=thread -fno-omit-frame-pointer
-BUILD_FLAGS_msan := -fsanitize=memory -fno-omit-frame-pointer
+# Issue #586: KEYSTONE_SANITIZER_BUILD gates a GTEST_SKIP() in two ThreadPool
+# construction/destruction tests whose runtime exceeds CTEST_TIMEOUT under
+# thread-instrumentation. The non-sanitizer unit-tests CI job runs them
+# unfiltered.
+BUILD_FLAGS_asan := -fsanitize=address -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
+BUILD_FLAGS_ubsan := -fsanitize=undefined -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
+BUILD_FLAGS_lsan := -fsanitize=leak -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
+BUILD_FLAGS_tsan := -fsanitize=thread -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1 -Wno-error=tsan
+BUILD_FLAGS_msan := -fsanitize=memory -fno-omit-frame-pointer -DKEYSTONE_SANITIZER_BUILD=1
 
 BUILD_DIR ?= build
 EMPTY :=
@@ -43,6 +57,8 @@ BUILD_SUBDIR := $(subst $(SPACE),.,$(strip $(sort $(subst .,$(SPACE),$(BUILD_SUB
 CMAKE_BUILD_TYPE ?= Debug
 # TSan slows thread ops 5-20x; give it more time per test
 CTEST_TIMEOUT ?= 120
+# Extra ctest flags passthrough (e.g. CTEST_EXTRA='--repeat until-pass:2')
+CTEST_EXTRA ?=
 
 # Conan dependency management
 CONAN_OUTPUT_DIR ?= build/conan-deps
@@ -52,6 +68,15 @@ ifneq ($(CONAN_TOOLCHAIN),)
     CMAKE_EXTRA_FLAGS += -DCMAKE_TOOLCHAIN_FILE=$(CONAN_TOOLCHAIN)
 endif
 
+# Feature options (ENABLE_COVERAGE/PROFILING/FUZZING) are CMake option() cache
+# variables — they must reach cmake as -D<opt>=ON args, NOT inside
+# -DCMAKE_CXX_FLAGS (where they would become inert clang preprocessor defines).
+# The feature-flag pattern rules below append to this variable; `compile`
+# forwards it on the cmake configure line. Kept separate from CMAKE_EXTRA_FLAGS
+# so the recursive pattern-rule make does not have to override the Conan
+# toolchain append above.
+CMAKE_FEATURE_FLAGS ?=
+
 # ============================================================================
 # Dependency Management (Conan)
 # ============================================================================
@@ -59,8 +84,10 @@ endif
 .PHONY: deps
 deps:
 	@echo "Installing Conan dependencies (Debug + Release)..."
-	conan install . --output-folder=$(CONAN_OUTPUT_DIR) --build=missing -s build_type=Debug -s compiler.cppstd=20
-	conan install . --output-folder=$(CONAN_OUTPUT_DIR) --build=missing -s build_type=Release -s compiler.cppstd=20
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) conan profile detect --exist-ok
+	$(CONTAINER_PREFIX) conan install . --output-folder=$(CONAN_OUTPUT_DIR) --build=missing -s build_type=Debug -s compiler.cppstd=20
+	$(CONTAINER_PREFIX) conan install . --output-folder=$(CONAN_OUTPUT_DIR) --build=missing -s build_type=Release -s compiler.cppstd=20
 
 # ============================================================================
 # Default target
@@ -79,15 +106,15 @@ $(BUILD_DIR)/$(BUILD_SUBDIR):
 # Generic build rule for any mode
 compile: $(BUILD_DIR)/$(BUILD_SUBDIR)
 	@echo "Building $* mode..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) bash -c "cmake -S . -B $(BUILD_DIR)/$(BUILD_SUBDIR) -G Ninja -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DCMAKE_CXX_FLAGS=\"$(BUILD_FLAGS)\" $(CMAKE_EXTRA_FLAGS)"
-	$(DOCKER_PREFIX) bash -c "cmake --build $(BUILD_DIR)/$(BUILD_SUBDIR) -j$(NPROC)"
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) bash -c "cmake -S . -B $(BUILD_DIR)/$(BUILD_SUBDIR) -G Ninja -DCMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE) -DCMAKE_CXX_FLAGS=\"$(BUILD_FLAGS)\" $(CMAKE_EXTRA_FLAGS) $(CMAKE_FEATURE_FLAGS)"
+	$(CONTAINER_PREFIX) bash -c "cmake --build $(BUILD_DIR)/$(BUILD_SUBDIR) -j$(NPROC)"
 
 # ============================================================================
 # Test Recipes
 # ============================================================================
 
-.PHONY: test test.unit test.basic test.module test.component test.async test.distributed test.concurrency test.simulation test.grpc test.profiling
+.PHONY: test test.unit test.basic test.module test.component test.async test.distributed test.concurrency test.simulation test.profiling
 
 # Test executables
 TEST_BASIC := basic_delegation_tests
@@ -97,66 +124,62 @@ TEST_ASYNC := async_delegation_tests
 TEST_DISTRIBUTED := distributed_hierarchy_tests
 TEST_UNIT := unit_tests
 TEST_CONCURRENCY := concurrency_unit_tests
+TEST_SCHEDULER_BACKOFF := scheduler_backoff_tests
 TEST_SIMULATION := simulation_unit_tests
-TEST_GRPC := distributed_grpc_tests
 TEST_PROFILING := profiling_tests
 
 # Run all tests with ctest
 test: compile
 	@echo "Running all tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) bash -c "cd $(BUILD_DIR)/$(BUILD_SUBDIR) && ctest --output-on-failure -j$(NPROC) --timeout $(CTEST_TIMEOUT)"
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) bash -c "cd $(BUILD_DIR)/$(BUILD_SUBDIR) && KEYSTONE_PROFILE=1 TSAN_OPTIONS=\"$(CONTAINER_TSAN_OPTIONS)\" ctest --output-on-failure -j$(NPROC) --timeout $(CTEST_TIMEOUT) $(CTEST_EXTRA)"
 
 # Individual test suites (run specific executable)
 test.unit: compile
 	@echo "Running unit tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_UNIT)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_UNIT)
 
 test.basic: compile
 	@echo "Running basic delegation tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_BASIC)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_BASIC)
 
 test.module: compile
 	@echo "Running module coordination tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_MODULE)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_MODULE)
 
 test.component: compile
 	@echo "Running component coordination tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_COMPONENT)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_COMPONENT)
 
 test.async: compile
 	@echo "Running async delegation tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_ASYNC)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_ASYNC)
 
 test.distributed: compile
 	@echo "Running distributed hierarchy tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_DISTRIBUTED)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_DISTRIBUTED)
 
 test.concurrency: compile
 	@echo "Running concurrency unit tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_CONCURRENCY)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_CONCURRENCY)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_SCHEDULER_BACKOFF)
 
 test.simulation: compile
 	@echo "Running simulation unit tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_SIMULATION)
-
-test.grpc: compile.grpc
-	@echo "Running gRPC distributed tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_GRPC)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_SIMULATION)
 
 test.profiling: compile.profile
 	@echo "Running profiling tests..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_PROFILING)
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/$(TEST_PROFILING)
 
 # ============================================================================
 # Benchmark Recipes
@@ -167,42 +190,29 @@ test.profiling: compile.profile
 # Run all benchmarks
 benchmark: compile.release
 	@echo "Running benchmarks..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./scripts/run_benchmarks.sh
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./scripts/run_benchmarks.sh
 
 # Individual benchmark targets
 benchmark.message-pool: compile.release
 	@echo "Running message pool benchmarks..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/message_pool_benchmarks
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/message_pool_benchmarks
 
 benchmark.distributed: compile.release
 	@echo "Running distributed benchmarks..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/distributed_benchmarks
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/distributed_benchmarks
 
 benchmark.strings: compile.release
 	@echo "Running string allocation benchmarks..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/string_allocation_benchmarks
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./$(BUILD_DIR)/$(BUILD_SUBDIR)/string_allocation_benchmarks
 
 # ============================================================================
-# Load Testing
+# Load Testing — removed: the hmas_load_test binary exercised the agent
+# hierarchy extracted to ProjectAgamemnon per ADR-015.
 # ============================================================================
-
-.PHONY: load-test load-test.quick
-
-# Run all load test scenarios
-load-test: compile.release
-	@echo "Running load tests (full duration)..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./tests/load/run_all_scenarios.sh
-
-# Run load tests in quick mode (for CI)
-load-test.quick: compile.release
-	@echo "Running load tests (quick mode)..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./tests/load/run_all_scenarios.sh --quick
 
 # ============================================================================
 # Coverage
@@ -212,8 +222,8 @@ load-test.quick: compile.release
 
 coverage: compile.coverage
 	@echo "Generating coverage report..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./scripts/generate_coverage.sh
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./scripts/generate_coverage.sh
 
 # ============================================================================
 # CI/CD Helper Recipes
@@ -241,8 +251,8 @@ pre-commit: format.check lint.clang-tidy test.basic
 
 lint:
 	@echo "Running static analysis..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) ./scripts/run_static_analysis.sh $(LINT_FLAGS);
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) ./scripts/run_static_analysis.sh $(LINT_FLAGS);
 
 %.clang-tidy:
 	@echo "Running clang-tidy..."
@@ -250,7 +260,7 @@ lint:
 
 %.cppcheck:
 	@echo "Running cppcheck..."
-	$(DOCKER_CHECK)
+	$(CONTAINER_CHECK)
 	@$(MAKE) $* LINT_FLAGS=--cppcheck-only
 
 # ============================================================================
@@ -261,8 +271,8 @@ lint:
 
 format:
 	@echo "Formatting C++ code with clang-format..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) bash -c \
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) bash -c \
 			"find src include tests benchmarks -type f \( -name '*.cpp' -o -name '*.hpp' \) \
 			-not -path '*/build/*' -not -path '*/_deps/*' \
 			| xargs clang-format -i --Werror";
@@ -270,8 +280,8 @@ format:
 
 format.check:
 	@echo "Checking C++ formatting..."
-	$(DOCKER_CHECK)
-	$(DOCKER_PREFIX) bash -c \
+	$(CONTAINER_CHECK)
+	$(CONTAINER_PREFIX) bash -c \
 			"find src include tests benchmarks -type f \( -name '*.cpp' -o -name '*.hpp' \) \
 			-not -path '*/build/*' -not -path '*/_deps/*' \
 			| xargs clang-format --dry-run --Werror"
@@ -289,43 +299,39 @@ clean:
 	rm -rf $(BUILD_DIR)/$(BUILD_SUBDIR)
 
 # ============================================================================
-# Docker Management
+# Container Management (Podman)
 # ============================================================================
 
-.PHONY: docker.build docker.up docker.clean docker.down docker.shell
+.PHONY: container.build container.up container.clean container.down container.shell
 
-docker.build:
-	@echo "Building Docker image: dev (commit $(GIT_COMMIT))..."
-	docker-compose build dev
+container.build:
+	@echo "Building container image: dev..."
+	DOCKER_HOST="$(DOCKER_HOST)" podman-compose build dev
 
-docker.build.%:
-	@echo "Building Docker image: $* (commit $(GIT_COMMIT))..."
-	docker-compose build $*
+container.build.%:
+	@echo "Building container image: $*..."
+	DOCKER_HOST="$(DOCKER_HOST)" podman-compose build $*
 
-docker.up:
-	@echo "Starting dev container for commit $(GIT_COMMIT)..."
-	docker-compose up -d dev
+container.up:
+	@echo "Starting dev container..."
+	DOCKER_HOST="$(DOCKER_HOST)" podman-compose up -d dev
 	sleep 2
 
-docker.clean:
-	@echo "Cleaning Docker resources..."
-	docker-compose down -v
-	docker rmi -f projectkeystone-dev:$(GIT_COMMIT) projectkeystone:$(GIT_COMMIT) || true
+container.clean:
+	@echo "Cleaning container resources..."
+	DOCKER_HOST="$(DOCKER_HOST)" podman-compose down -v
+	podman rmi -f keystone-dev:latest keystone:latest || true
 
-docker.down:
+container.down:
 	@echo "Stopping containers..."
-	docker-compose down
+	DOCKER_HOST="$(DOCKER_HOST)" podman-compose down
 
-docker.shell: docker-up
-	$(DOCKER_PREFIX) /bin/bash
+container.shell: container.up
+	$(CONTAINER_PREFIX) /bin/bash
 
 # ============================================================================
-# Native Variants (run on host system instead of Docker)
+# Build Variants
 # ============================================================================
-
-# Pattern rule for native variants - matches any target with .native suffix
-%.native:
-	@$(MAKE) $* NATIVE=1
 
 # Sanitizer pattern rules - append sanitizer flags to existing targets
 %.asan:
@@ -344,24 +350,28 @@ docker.shell: docker-up
 	@$(MAKE) $* BUILD_FLAGS="$(BUILD_FLAGS) $(BUILD_FLAGS_msan)" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)
 
 # Feature flag patterns
-%.grpc:
-	@$(MAKE) $* BUILD_FLAGS="$(BUILD_FLAGS) -DENABLE_GRPC=ON" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)
-
+# ENABLE_COVERAGE/PROFILING/FUZZING are CMake option() cache variables (see
+# CMakeLists.txt), NOT compiler flags. They are forwarded via
+# CMAKE_FEATURE_FLAGS (-D<opt>=ON cmake args) rather than BUILD_FLAGS, which is
+# passed inside -DCMAKE_CXX_FLAGS="..." and would land as an inert clang
+# preprocessor define (-DENABLE_COVERAGE=ON) that never toggles the option.
+# With the option left OFF the build is not instrumented, so coverage produced
+# zero .gcda files and the coverage job's generate_coverage.sh failed with
+# "no .gcda files found".
 %.coverage:
-	@$(MAKE) $* BUILD_FLAGS="$(BUILD_FLAGS) -DENABLE_COVERAGE=ON" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)
+	@$(MAKE) $* CMAKE_FEATURE_FLAGS="$(CMAKE_FEATURE_FLAGS) -DENABLE_COVERAGE=ON" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)
 
 %.profile:
-	@$(MAKE) $* BUILD_FLAGS="$(BUILD_FLAGS) -DENABLE_PROFILING=ON" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)
+	@$(MAKE) $* CMAKE_FEATURE_FLAGS="$(CMAKE_FEATURE_FLAGS) -DENABLE_PROFILING=ON" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)
 
 %.fuzz:
-	@$(MAKE) $* BUILD_FLAGS="$(BUILD_FLAGS) -DENABLE_FUZZING=ON" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)
+	@$(MAKE) $* CMAKE_FEATURE_FLAGS="$(CMAKE_FEATURE_FLAGS) -DENABLE_FUZZING=ON" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=$(CMAKE_BUILD_TYPE)
 
 %.debug:
 	@$(MAKE) $* BUILD_FLAGS="$(BUILD_FLAGS) $(BUILD_FLAGS_debug)" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=Debug
 
 %.release:
 	@$(MAKE) $* BUILD_FLAGS="$(BUILD_FLAGS) $(BUILD_FLAGS_release)" BUILD_SUBDIR="$(BUILD_SUBDIR)$(suffix $@)" CMAKE_BUILD_TYPE=Release
-
 
 # ============================================================================
 # Help & Info
@@ -370,10 +380,10 @@ docker.shell: docker-up
 .PHONY: help
 
 help:
-	@echo "ProjectKeystone Makefile"
+	@echo "Keystone Makefile"
 	@echo "Unified build system with debug, release, sanitizer modes, and testing"
 	@echo ""
-	@echo "Usage: make <target>[.modifier][.native]"
+	@echo "Usage: make <target>[.modifier]"
 	@echo ""
 	@echo "Build Commands:"
 	@echo "  make                    Build debug mode (build/x86.debug)"
@@ -388,7 +398,6 @@ help:
 	@echo "  .msan                   MemorySanitizer"
 	@echo ""
 	@echo "Feature Modifiers:"
-	@echo "  .grpc                   Enable gRPC support"
 	@echo "  .coverage               Enable coverage instrumentation"
 	@echo "  .profile                Enable profiling"
 	@echo "  .fuzz                   Enable fuzzing"
@@ -405,7 +414,6 @@ help:
 	@echo "  make test.distributed   Run distributed hierarchy tests"
 	@echo "  make test.concurrency   Run concurrency unit tests"
 	@echo "  make test.simulation    Run simulation unit tests"
-	@echo "  make test.grpc          Run gRPC tests (requires .grpc build)"
 	@echo "  make test.profiling     Run profiling tests"
 	@echo ""
 	@echo "Benchmarks & Load Testing:"
@@ -413,8 +421,6 @@ help:
 	@echo "  make benchmark.message-pool  Run message pool benchmarks"
 	@echo "  make benchmark.distributed   Run distributed benchmarks"
 	@echo "  make benchmark.strings       Run string allocation benchmarks"
-	@echo "  make load-test          Run all load tests (full)"
-	@echo "  make load-test.quick    Run load tests (quick, for CI)"
 	@echo ""
 	@echo "Coverage:"
 	@echo "  make coverage           Generate coverage report"
@@ -431,18 +437,11 @@ help:
 	@echo "  make ci.quick           Quick CI for PRs"
 	@echo "  make pre-commit         Pre-commit checks"
 	@echo ""
-	@echo "Docker:"
-	@echo "  make docker.build       Build Docker image"
-	@echo "  make docker.up          Start dev container"
-	@echo "  make docker.down        Stop containers"
-	@echo "  make docker.shell       Enter dev container"
-	@echo ""
-	@echo "Native Mode (run on host instead of Docker):"
-	@echo "  Append .native to any target:"
-	@echo "    make compile.debug.asan.native   Build with ASan on host"
-	@echo "    make test.debug.asan.native      Run ASan tests on host"
-	@echo "    make benchmark.native            Run benchmarks on host"
-	@echo "    make lint.native                 Run linters on host"
+	@echo "Container (Podman):"
+	@echo "  make container.build    Build container image"
+	@echo "  make container.up       Start dev container"
+	@echo "  make container.down     Stop containers"
+	@echo "  make container.shell    Enter dev container"
 	@echo ""
 	@echo "Clean:"
 	@echo "  make clean              Clean current build directory"
@@ -450,8 +449,7 @@ help:
 	@echo "  make clean.release.tsan Clean release TSan build"
 	@echo ""
 	@echo "Examples:"
-	@echo "  make compile.debug.asan           # Build debug with ASan in Docker"
-	@echo "  make test.debug.asan              # Run tests with ASan in Docker"
-	@echo "  make compile.debug.asan.native    # Build debug with ASan on host"
-	@echo "  make test.debug.tsan.native       # Run TSan tests on host"
-	@echo "  make benchmark.native             # Run benchmarks on host"
+	@echo "  make compile.debug.asan           # Build debug with ASan (in container)"
+	@echo "  make test.debug.asan              # Run tests with ASan (in container)"
+	@echo "  make test.debug.tsan              # Run TSan tests (in container)"
+	@echo "  make benchmark                    # Run benchmarks (in container)"

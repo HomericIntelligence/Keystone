@@ -1,9 +1,14 @@
-#include "core/message_pool.hpp"
+// KeystoneMessage::command is [[deprecated]]; test files intentionally access
+// it to verify backward-compat behaviour.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
+#include <gtest/gtest.h>
 
 #include <thread>
 #include <vector>
 
-#include <gtest/gtest.h>
+#include "core/message_pool.hpp"
 
 using namespace keystone::core;
 
@@ -158,8 +163,8 @@ TEST_F(MessagePoolTest, StatisticsTracking) {
 
 TEST_F(MessagePoolTest, ThreadLocalIsolation) {
   // Each thread should have its own pool
-  std::atomic<int> thread1_pool_size{0};
-  std::atomic<int> thread2_pool_size{0};
+  std::atomic<int32_t> thread1_pool_size{0};
+  std::atomic<int32_t> thread2_pool_size{0};
 
   auto worker1 = [&]() {
     MessagePool::clear();
@@ -214,7 +219,8 @@ TEST_F(MessagePoolTest, MessageResetOnRelease) {
   msg.command = "test_command";
   msg.payload = "{\"key\": \"value\"}";
   msg.priority = Priority::HIGH;
-  msg.deadline = std::chrono::system_clock::now() + std::chrono::milliseconds(100);
+  msg.deadline =
+      std::chrono::system_clock::now() + std::chrono::milliseconds(100);
 
   // Release back to pool
   MessagePool::release(std::move(msg));
@@ -289,7 +295,7 @@ TEST_F(MessagePoolTest, ResetStats) {
 
 TEST_F(MessagePoolTest, HighLoadScenario) {
   // Simulate high-load scenario with many acquires and releases
-  const int iterations = 10000;
+  const int32_t iterations = 10000;
 
   for (int32_t i = 0; i < iterations; ++i) {
     auto msg = MessagePool::acquire();
@@ -327,3 +333,5 @@ TEST_F(MessagePoolTest, MoveSemantics) {
   auto stats = MessagePool::getStats();
   EXPECT_EQ(stats.total_releases, 1);
 }
+
+#pragma GCC diagnostic pop

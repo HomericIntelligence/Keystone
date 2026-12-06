@@ -7,7 +7,7 @@ namespace keystone {
 namespace core {
 
 /**
- * @brief Global configuration constants for ProjectKeystone HMAS
+ * @brief Global configuration constants for Keystone HMAS
  *
  * FIX m3: Extract magic numbers to named constants with documentation.
  * These values can be made runtime-configurable in future versions.
@@ -55,7 +55,8 @@ struct Config {
    *
    * Default: 100ms (guarantees max 100ms latency for low-priority messages)
    */
-  static constexpr std::chrono::milliseconds AGENT_LOW_PRIORITY_CHECK_INTERVAL{100};
+  static constexpr std::chrono::milliseconds AGENT_LOW_PRIORITY_CHECK_INTERVAL{
+      100};
 
   // ========================================================================
   // Metrics Configuration
@@ -97,75 +98,6 @@ struct Config {
    * Default: 10,000 messages (same as AGENT_MAX_QUEUE_SIZE)
    */
   static constexpr size_t METRICS_QUEUE_DEPTH_CRITICAL = 10000;
-
-  // ========================================================================
-  // Work-Stealing Scheduler Configuration
-  // ========================================================================
-
-  /**
-   * @brief Maximum number of worker threads in WorkStealingScheduler
-   *
-   * FIX P2-10: Prevents DoS via excessive thread creation.
-   * Limits system resource exhaustion.
-   *
-   * Default: 256 threads
-   */
-  static constexpr size_t MAX_WORKER_THREADS = 256;
-
-  /**
-   * @brief Maximum adaptive backoff sleep duration for idle workers
-   *
-   * Workers use exponential backoff (1μs, 2μs, 4μs, ...) up to this cap.
-   * Balances latency (low initial sleep) with CPU efficiency (high max sleep).
-   *
-   * Default: 1000μs (1ms)
-   */
-  static constexpr size_t SCHEDULER_MAX_BACKOFF_MICROSECONDS = 1000;
-
-  /**
-   * @brief Maximum backoff shift for exponential backoff calculation
-   *
-   * FIX P3-05: Extracted magic number from work_stealing_scheduler.cpp:185
-   * Used to cap idle_count in backoff calculation: sleep = min(1 << shift, MAX_BACKOFF)
-   *
-   * Default: 10 (results in max 2^10 = 1024μs)
-   */
-  static constexpr size_t SCHEDULER_MAX_BACKOFF_SHIFT = 10;
-
-  // ========================================================================
-  // Constexpr Helper Functions (FIX P3-03)
-  // ========================================================================
-
-  /**
-   * @brief Calculate queue low watermark threshold
-   *
-   * Returns the queue depth at which backpressure is cleared (hysteresis).
-   *
-   * @return Queue depth threshold for clearing backpressure
-   */
-  static constexpr size_t getQueueLowWatermark() {
-    // SECURITY FIX: Compile-time validation of watermark configuration
-    static_assert(AGENT_QUEUE_LOW_WATERMARK_PERCENT >= 0.0 &&
-                      AGENT_QUEUE_LOW_WATERMARK_PERCENT <= 1.0,
-                  "AGENT_QUEUE_LOW_WATERMARK_PERCENT must be in range [0.0, 1.0]");
-
-    constexpr size_t result = static_cast<size_t>(AGENT_MAX_QUEUE_SIZE *
-                                                  AGENT_QUEUE_LOW_WATERMARK_PERCENT);
-
-    static_assert(result < AGENT_MAX_QUEUE_SIZE, "Low watermark must be less than max queue size");
-
-    return result;
-  }
-
-  /**
-   * @brief Get low priority check interval in nanoseconds
-   *
-   * @return Interval in nanoseconds
-   */
-  static constexpr int64_t getLowPriorityCheckIntervalNs() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(AGENT_LOW_PRIORITY_CHECK_INTERVAL)
-        .count();
-  }
 
   // ========================================================================
   // Task / Coordination Configuration

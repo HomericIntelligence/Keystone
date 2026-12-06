@@ -7,7 +7,14 @@
 
 ## Context
 
-ProjectKeystone requires a high-performance scheduler to manage concurrent agent execution across multiple worker threads. Early phases used basic thread pools, but scaling to 100+ agents with coroutine-based execution demanded a more sophisticated approach.
+ProjectKeystone required a high-performance scheduler to manage concurrent agent execution
+across multiple worker threads during early development. Scaling to 100+ agents with
+coroutine-based execution demanded a sophisticated approach.
+
+> **Note (ADR-015)**: The HMAS agent hierarchy (`ChiefArchitectAgent`, `ComponentLeadAgent`,
+> `ModuleLeadAgent`, `TaskAgent`) has been extracted into **ProjectAgamemnon**. The
+> `WorkStealingScheduler` itself remains in Keystone as a transport concurrency primitive.
+> References to agent types and the "4-layer hierarchy" below are historical context.
 
 ### Requirements
 
@@ -41,6 +48,7 @@ private:
 ```
 
 **Rationale**:
+
 - **No Contention**: Each worker has dedicated queue (lock-free)
 - **Cache Locality**: Worker's own tasks stay in local cache
 - **Scalability**: Contention-free scaling to 256+ workers
@@ -56,11 +64,13 @@ public:
 ```
 
 **LIFO Owner Rationale**:
+
 - **Cache Locality**: Most recently pushed items likely still in L1/L2 cache
 - **Temporal Locality**: Related tasks submitted close in time
 - **Stack-like Behavior**: Natural for recursive/decomposed agent tasks
 
 **FIFO Steal Rationale**:
+
 - **Load Balancing**: Steal oldest work (least likely to be in owner's cache)
 - **Fairness**: Prevents starvation of old tasks during stealing
 - **Minimal Cache Pollution**: Owner's hot cache not disturbed
@@ -80,6 +90,7 @@ void WorkStealingScheduler::setCPUAffinity(size_t worker_index) {
 ```
 
 **Rationale**:
+
 - **Cache Affinity**: Worker stays on same CPU core → hot cache
 - **Reduced Migration**: OS scheduler cannot move thread across cores
 - **NUMA Awareness**: Worker accesses local memory on NUMA systems
@@ -91,13 +102,14 @@ void WorkStealingScheduler::setCPUAffinity(size_t worker_index) {
 
 ```cpp
 // Start with 1μs, double each iteration up to 1ms
-size_t backoff_shift = std::min(idle_count, Config::SCHEDULER_MAX_BACKOFF_SHIFT);
+size_t backoff_shift = std::min(idle_count, WorkStealingScheduler::SCHEDULER_MAX_BACKOFF_SHIFT);
 size_t sleep_us = std::min(1UL << backoff_shift,
-                           Config::SCHEDULER_MAX_BACKOFF_MICROSECONDS);
+                           WorkStealingScheduler::SCHEDULER_MAX_BACKOFF_MICROSECONDS);
 std::this_thread::sleep_for(std::chrono::microseconds(sleep_us));
 ```
 
 **Rationale**:
+
 - **Low Initial Latency**: 1μs → fast response to new work
 - **Reduced CPU Waste**: Backs off to 1ms under sustained idle
 - **Automatic Adaptation**: No manual tuning per deployment
@@ -113,6 +125,7 @@ size_t WorkStealingScheduler::getNextWorkerIndex() {
 ```
 
 **Rationale**:
+
 - **Initial Load Balance**: Distributes work evenly across workers
 - **Simple**: No complex heuristics needed
 - **Stealing Handles Imbalance**: Work-stealing corrects any imbalance dynamically
@@ -154,9 +167,11 @@ size_t WorkStealingScheduler::getNextWorkerIndex() {
 ### Migration Path
 
 **Breaking Changes**:
+
 - None (new component, no existing scheduler)
 
 **Integration Steps**:
+
 1. ✅ Implement WorkStealingQueue (lock-free, LIFO/FIFO)
 2. ✅ Implement WorkStealingScheduler (per-worker queues)
 3. ✅ Add adaptive backoff to worker loop
@@ -176,6 +191,7 @@ class ThreadPool {
 ```
 
 **Rejected**:
+
 - **Contention**: All workers compete for single lock
 - **Poor Scalability**: Lock contention increases with worker count
 - **Cache Thrashing**: Random worker picks up task → no locality
@@ -185,6 +201,7 @@ class ThreadPool {
 ### Alternative 2: Priority-Based Global Queue
 
 **Rejected**:
+
 - Still has global contention bottleneck
 - Priority handled separately at agent inbox level (Phase C)
 - Work-stealing orthogonal to message priority
@@ -192,6 +209,7 @@ class ThreadPool {
 ### Alternative 3: Intel TBB task_arena
 
 **Rejected**:
+
 - Large external dependency (entire TBB library)
 - Less control over scheduling behavior
 - Integration complexity with custom coroutines
@@ -205,6 +223,7 @@ worker_id = hash(agent_id) % num_workers;
 ```
 
 **Rejected**:
+
 - **No Load Balancing**: Some workers overloaded, others idle
 - **Poor Locality**: Agent tasks scattered if hash collision
 - **Inflexible**: Cannot adapt to dynamic load changes
@@ -232,7 +251,7 @@ worker_id = hash(agent_id) % num_workers;
 // FIX P2-10: DoS prevention
 static constexpr size_t MAX_WORKER_THREADS = 256;
 
-if (num_workers_ > Config::MAX_WORKER_THREADS) {
+if (num_workers_ > WorkStealingScheduler::MAX_WORKER_THREADS) {
   throw std::invalid_argument("Too many worker threads");
 }
 ```

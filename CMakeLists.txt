@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(ProjectKeystone CXX)
+project(
+  Keystone
+  VERSION 0.1.0
+  LANGUAGES CXX)
 
 # C++20 standard required
 set(CMAKE_CXX_STANDARD 20)
@@ -9,25 +12,22 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Export compile commands for clang-tidy and other tools
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Compiler warnings
+# Compiler warnings — C++ only to avoid breaking C FetchContent targets (e.g.
+# nats.c)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(
-    $<$<COMPILE_LANGUAGE:CXX>:-Wall>
-    $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
-    $<$<COMPILE_LANGUAGE:CXX>:-Wpedantic>
-    $<$<COMPILE_LANGUAGE:CXX>:-Werror>)
-  # GCC 13+ has stricter dangling-reference warnings that trigger false positives with spdlog/fmt.
-  # Restrict to C++ only so it does not break C-language FetchContent targets (e.g. nats.c).
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall> $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
+    $<$<COMPILE_LANGUAGE:CXX>:-Wpedantic> $<$<COMPILE_LANGUAGE:CXX>:-Werror>)
+  # GCC 13+ has stricter dangling-reference warnings that trigger false
+  # positives with spdlog/fmt.
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION
+                                              VERSION_GREATER_EQUAL 13.0)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-dangling-reference>)
   endif()
 endif()
 
 # Code coverage (Phase 9.1)
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
-
-# gRPC support for distributed multi-node communication (Phase 8)
-option(ENABLE_GRPC "Enable gRPC support for distributed nodes" OFF)
 
 # Profiling tests (Phase 2.3 - Issue #53)
 option(ENABLE_PROFILING "Enable profiling tests (slow)" OFF)
@@ -103,10 +103,9 @@ file(MAKE_DIRECTORY "${COVERAGE_OUTPUT_DIR}")
 file(MAKE_DIRECTORY "${BENCHMARK_OUTPUT_DIR}")
 file(MAKE_DIRECTORY "${ANALYSIS_OUTPUT_DIR}")
 
-# ============================================================================
+# =====================================================================#
 # Dependencies — Conan-provided via find_package(), cista via FetchContent
-# ============================================================================
-
+# =====================================================================
 include(FetchContent)
 
 # Google Test (Conan: gtest/1.14.0)
@@ -119,13 +118,18 @@ find_package(benchmark REQUIRED)
 # concurrentqueue — lock-free MPMC queue (Conan: concurrentqueue/1.0.4)
 find_package(concurrentqueue REQUIRED)
 
-# spdlog — fast logging library (Conan: spdlog/1.12.0)
-# fmt is pulled in as a Conan dependency so use SPDLOG_FMT_EXTERNAL to avoid
-# the bundled copy (which is not installed into the package include tree).
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# fmt + spdlog — fmt is a Conan dep; use SPDLOG_FMT_EXTERNAL so spdlog does not
+# try to use its bundled copy (which would make spdlog/fmt/fmt.h unavailable)
 find_package(fmt REQUIRED)
 find_package(spdlog REQUIRED)
 add_compile_definitions(SPDLOG_FMT_EXTERNAL)
+
+# Issue #323: Add Conan package include directories globally. Some CMake
+# versions may not properly propagate INTERFACE_INCLUDE_DIRECTORIES through the
+# link chain from Conan-provided packages. Adding them globally ensures all
+# targets have access to spdlog, fmt, and concurrentqueue headers.
+include_directories(${spdlog_INCLUDE_DIRS_RELEASE} ${fmt_INCLUDE_DIRS_RELEASE}
+                    ${concurrentqueue_INCLUDE_DIRS_RELEASE})
 
 # Cista — zero-copy serialization (NOT on ConanCenter, kept as FetchContent)
 FetchContent_Declare(
@@ -134,50 +138,52 @@ FetchContent_Declare(
   GIT_TAG v0.14)
 FetchContent_MakeAvailable(cista)
 
-# yaml-cpp — YAML parser for task specifications (Phase 8 only)
-if(ENABLE_GRPC)
-  find_package(yaml-cpp REQUIRED)
-endif()
+# nats.c — NATS client library with TLS support and reconnection callbacks
+# (issues #122, #88) NOT on ConanCenter; pulled directly from upstream. natsc
+# unconditionally adds test/check_cpp; clear our compile options so -Werror does
+# not propagate into natsc's own subdirectories.
+FetchContent_Declare(
+  natsc
+  GIT_REPOSITORY https://github.com/nats-io/nats.c.git
+  GIT_TAG v3.12.0
+  GIT_SHALLOW TRUE)
+set(NATS_BUILD_STREAMING
+    OFF
+    CACHE BOOL "" FORCE)
+set(NATS_BUILD_EXAMPLES
+    OFF
+    CACHE BOOL "" FORCE)
+set(NATS_BUILD_TESTS
+    OFF
+    CACHE BOOL "" FORCE)
+# natsc's test/ and test/check_cpp/ check BUILD_TESTING; turn it off so natsc's
+# own tests (which require a live NATS server) are not compiled or registered
+# with ctest. Also clear COMPILE_OPTIONS so our -Werror does not propagate into
+# any natsc subdirectory that ignores BUILD_TESTING.
+set(BUILD_TESTING
+    OFF
+    CACHE BOOL "" FORCE)
+get_directory_property(_saved_compile_options COMPILE_OPTIONS)
+set_directory_properties(PROPERTIES COMPILE_OPTIONS "")
+FetchContent_MakeAvailable(natsc)
+set_directory_properties(PROPERTIES COMPILE_OPTIONS "${_saved_compile_options}")
 
-# gRPC and Protobuf for distributed communication (Phase 8)
-if(ENABLE_GRPC)
-  message(
-    STATUS "gRPC support enabled for distributed multi-node communication")
-  find_package(Protobuf REQUIRED)
-  find_package(gRPC REQUIRED)
-
-  # Generate protobuf and gRPC source files
-  set(PROTO_FILES
-      ${PROJECT_SOURCE_DIR}/proto/hmas_coordinator.proto
-      ${PROJECT_SOURCE_DIR}/proto/service_registry.proto
-      ${PROJECT_SOURCE_DIR}/proto/common.proto)
-
-  # Create proto directory if it doesn't exist
-  file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/proto)
-
-  # Protobuf generation
-  protobuf_generate_cpp(PROTO_SRCS PROTO_HDRS ${PROTO_FILES})
-
-  # gRPC generation (if proto files exist)
-  if(EXISTS ${PROJECT_SOURCE_DIR}/proto/hmas_coordinator.proto)
-    set(GRPC_CPP_PLUGIN_EXECUTABLE $<TARGET_FILE:gRPC::grpc_cpp_plugin>)
-
-    foreach(PROTO_FILE ${PROTO_FILES})
-      get_filename_component(PROTO_NAME ${PROTO_FILE} NAME_WE)
-      list(APPEND GRPC_SRCS
-           "${CMAKE_CURRENT_BINARY_DIR}/${PROTO_NAME}.grpc.pb.cc")
-      list(APPEND GRPC_HDRS
-           "${CMAKE_CURRENT_BINARY_DIR}/${PROTO_NAME}.grpc.pb.h")
-    endforeach()
-  endif()
-else()
-  message(
-    STATUS
-      "gRPC support disabled. Use -DENABLE_GRPC=ON to enable Phase 8 distributed features"
-  )
-endif()
+# gRPC / Protobuf / yaml-cpp were used solely by the HMAS *orchestration* layer
+# (coordinator service, service registry, task router, result aggregator,
+# hierarchical-task YAML parser). That layer moved to ProjectAgamemnon per
+# ADR-015/016; Keystone is now a pure C++20 transport library. The gRPC stack
+# and the ENABLE_GRPC option have been removed entirely.
 
 enable_testing()
+
+add_test(
+  NAME tsan_feature_guard
+  COMMAND
+    ${CMAKE_COMMAND} "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DKEYSTONE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DKEYSTONE_BINARY_DIR=${PROJECT_BINARY_DIR}" -P
+    "${PROJECT_SOURCE_DIR}/cmake/TestTsanFeatureGuard.cmake")
+set_tests_properties(tsan_feature_guard PROPERTIES LABELS unit)
 
 # Core library
 add_library(
@@ -188,7 +194,8 @@ add_library(
   src/core/metrics.cpp
   src/core/profiling.cpp # Phase D.1: Performance profiling
   src/core/message_pool.cpp # Phase D.2: Message pooling
-  src/core/agent_id_interning.cpp # Phase A2: Agent ID interning optimization (FIX: added <mutex>)
+  src/core/agent_id_interning.cpp # Phase A2: Agent ID interning optimization
+                                  # (FIX: added <mutex>)
   src/core/failure_injector.cpp # Phase 5.1: Chaos engineering - agent failures
   src/core/retry_policy.cpp # Phase 5.3: Chaos engineering - message retries
   src/core/heartbeat_monitor.cpp # Phase 5.4: Chaos engineering - heartbeat
@@ -198,28 +205,30 @@ add_library(
   # exporter
   src/monitoring/health_check_server.cpp # Phase 6.7: Health check endpoints
   # (C4)
-  src/monitoring/nats_status.cpp # Issue #93: NATS connection state tracker
+  src/monitoring/nats_status.cpp # Phase 88: NATS reconnection status tracking
 )
 
 target_include_directories(
   keystone_core
-  PUBLIC
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-    $<BUILD_INTERFACE:${cista_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include/keystone>
-)
+  PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+         $<BUILD_INTERFACE:${cista_SOURCE_DIR}/include>
+         $<INSTALL_INTERFACE:include/keystone>)
 
 # Link dependencies - note: keystone_core depends on keystone_concurrency
-# (circular dependency handled via shared libraries)
-# We'll link keystone_concurrency after it's defined
-target_link_libraries(keystone_core PUBLIC spdlog::spdlog concurrentqueue::concurrentqueue)
+# (circular dependency handled via shared libraries) We'll link
+# keystone_concurrency after it's defined
+target_link_libraries(keystone_core PUBLIC spdlog::spdlog fmt::fmt
+                                           concurrentqueue::concurrentqueue)
 
 # Concurrency library (Phase A)
 add_library(
   keystone_concurrency
-  src/concurrency/task.cpp src/concurrency/thread_pool.cpp
-  src/concurrency/work_stealing_queue.cpp src/concurrency/logger.cpp
-  src/concurrency/pull_or_steal.cpp src/concurrency/work_stealing_scheduler.cpp
+  src/concurrency/task.cpp
+  src/concurrency/thread_pool.cpp
+  src/concurrency/work_stealing_queue.cpp
+  src/concurrency/logger.cpp
+  src/concurrency/pull_or_steal.cpp
+  src/concurrency/work_stealing_scheduler.cpp
   src/concurrency/scheduler_accessor.cpp)
 
 target_include_directories(
@@ -227,52 +236,37 @@ target_include_directories(
   PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include/keystone>
+    $<TARGET_PROPERTY:spdlog::spdlog,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:fmt::fmt,INTERFACE_INCLUDE_DIRECTORIES>
+    $<TARGET_PROPERTY:concurrentqueue::concurrentqueue,INTERFACE_INCLUDE_DIRECTORIES>
 )
 
-# Link dependencies (spdlog/fmt PUBLIC: logger.hpp is a public header that includes spdlog/fmt)
-# concurrentqueue PUBLIC: concurrentqueue.h is used in public AgentCore headers
-target_link_libraries(keystone_concurrency
-  PUBLIC
-    keystone_core
-    spdlog::spdlog
-    fmt::fmt
-    concurrentqueue::concurrentqueue
-)
+# Issue #323: Resolve circular dependency. Link concurrency library to all its
+# external dependencies explicitly. This ensures spdlog, fmt, and
+# concurrentqueue are available during compilation, breaking the circular
+# dependency pattern that was previously used.
+target_link_libraries(
+  keystone_concurrency PUBLIC spdlog::spdlog fmt::fmt
+                              concurrentqueue::concurrentqueue)
 
-# keystone_core depends on keystone_concurrency (one-directional)
+# Explicitly add include directories for Conan packages. Some CMake versions may
+# not properly propagate INTERFACE_INCLUDE_DIRECTORIES from external targets.
+target_include_directories(
+  keystone_concurrency
+  PUBLIC ${spdlog_INCLUDE_DIRS_RELEASE} ${fmt_INCLUDE_DIRS_RELEASE}
+         ${concurrentqueue_INCLUDE_DIRS_RELEASE})
+# keystone_core needs concurrency components for Logger usage
 target_link_libraries(keystone_core PUBLIC keystone_concurrency)
 
-# Network library (Phase 8: Distributed communication)
-if(ENABLE_GRPC AND EXISTS ${PROJECT_SOURCE_DIR}/proto/hmas_coordinator.proto)
-  add_library(
-    keystone_network
-    ${PROTO_SRCS}
-    ${GRPC_SRCS}
-    src/network/grpc_server.cpp
-    src/network/grpc_client.cpp
-    src/network/service_registry.cpp
-    src/network/task_router.cpp
-    src/network/yaml_parser.cpp)
+# Network orchestration library (keystone_network) removed: the HMAS gRPC
+# coordinator, service registry, task router, result aggregator, and
+# hierarchical-task YAML parser were extracted to ProjectAgamemnon per
+# ADR-015/016. The only network code that remains is the transport-layer
+# NATSListener, compiled into keystone_transport below.
 
-  target_include_directories(
-    keystone_network
-    PUBLIC
-      $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-      $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
-      $<BUILD_INTERFACE:${Protobuf_INCLUDE_DIRS}>
-      $<INSTALL_INTERFACE:include/keystone>
-  )
-
-  target_link_libraries(
-    keystone_network PUBLIC keystone_core protobuf::libprotobuf gRPC::grpc++
-                            gRPC::grpc++_reflection yaml-cpp::yaml-cpp)
-
-  message(
-    STATUS "keystone_network library configured for distributed communication")
-endif()
-
-# NOTE: keystone_agents (HMAS hierarchy) has been moved to ProjectAgamemnon.
-# See ProjectAgamemnon/include/projectagamemnon/agents/ and src/agents/.
+# Agents library removed: the C++ agent hierarchy was extracted to
+# ProjectAgamemnon per ADR-015. Keystone is now a pure C++20 transport library;
+# the transport core depends only on core::IMessageSink (ADR-015/016).
 
 # Simulation library (Phase D.3)
 add_library(
@@ -281,54 +275,15 @@ add_library(
   src/simulation/simulated_cluster.cpp)
 
 target_include_directories(
-  keystone_simulation
-  PUBLIC
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include/keystone>
-)
+  keystone_simulation PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+                             $<INSTALL_INTERFACE:include/keystone>)
 
 target_link_libraries(keystone_simulation PUBLIC keystone_concurrency
                                                  keystone_core)
 
-# E2E Tests - Basic Delegation
-# DISABLED: keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(basic_delegation_tests tests/e2e/basic_delegation_test.cpp)
-# target_link_libraries(basic_delegation_tests keystone_agents keystone_core GTest::gtest_main)
-# gtest_discover_tests(basic_delegation_tests)
-
-# E2E Tests - Task Cancellation (Issue #52)
-# DISABLED: keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(task_cancellation_tests tests/e2e/task_cancellation_test.cpp)
-# target_link_libraries(task_cancellation_tests keystone_agents keystone_core GTest::gtest_main)
-# gtest_discover_tests(task_cancellation_tests)
-
-# E2E Tests - Module Coordination
-# DISABLED: keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(module_coordination_tests tests/e2e/module_coordination_test.cpp)
-# target_link_libraries(module_coordination_tests keystone_agents keystone_core GTest::gtest_main)
-# gtest_discover_tests(module_coordination_tests)
-
-# E2E Tests - Component Coordination
-# DISABLED: keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(component_coordination_tests tests/e2e/component_coordination_test.cpp)
-# target_link_libraries(component_coordination_tests keystone_agents keystone_core GTest::gtest_main)
-# gtest_discover_tests(component_coordination_tests)
-
-# E2E Tests - Async Delegation (Work-Stealing)
-# DISABLED: keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(async_delegation_tests tests/e2e/async_delegation_test.cpp)
-# target_link_libraries(async_delegation_tests keystone_agents keystone_core keystone_concurrency GTest::gtest_main)
-# gtest_discover_tests(async_delegation_tests)
-
-# E2E Tests - Async Agents (Coroutines)
-# DISABLED: Phase 6 async features not yet implemented
-# add_executable(async_agents_tests tests/e2e/async_agents_test.cpp
-#                                   tests/e2e/full_async_hierarchy_test.cpp)
-#
-# target_link_libraries(async_agents_tests keystone_agents keystone_core
-#                       keystone_concurrency GTest::gtest_main)
-#
-# gtest_discover_tests(async_agents_tests)
+# E2E agent-delegation/coordination tests removed: the agent hierarchy they
+# exercised was extracted to ProjectAgamemnon per ADR-015. Transport-level
+# coverage remains in the transport/bridge/registry/serializer test targets.
 
 # E2E Tests - Distributed Hierarchy
 add_executable(distributed_hierarchy_tests
@@ -337,48 +292,26 @@ add_executable(distributed_hierarchy_tests
 target_link_libraries(distributed_hierarchy_tests keystone_simulation
                       keystone_concurrency keystone_core GTest::gtest_main)
 
-gtest_discover_tests(distributed_hierarchy_tests)
+gtest_discover_tests(distributed_hierarchy_tests DISCOVERY_MODE PRE_TEST
+                     DISCOVERY_TIMEOUT 300)
 
-# E2E Tests - Distributed gRPC (Phase 8)
-if(ENABLE_GRPC)
-  add_executable(distributed_grpc_tests tests/e2e/distributed_grpc_test.cpp)
-
-  target_link_libraries(distributed_grpc_tests keystone_network keystone_core
-                        GTest::gtest_main)
-
-  gtest_discover_tests(distributed_grpc_tests)
-endif()
-
-# E2E Tests - Multi-Component Hierarchy
-# DISABLED: Phase 4 multi-component features not yet implemented
-# add_executable(multi_component_tests tests/e2e/multi_component_test.cpp)
-#
-# target_link_libraries(multi_component_tests keystone_agents keystone_core
-#                       keystone_concurrency GTest::gtest_main)
-#
-# gtest_discover_tests(multi_component_tests)
-
-# E2E Tests - Chaos Engineering
-# DISABLED: Phase 5 chaos engineering features not yet implemented
-# add_executable(chaos_engineering_tests tests/e2e/chaos_engineering_test.cpp)
-#
-# target_link_libraries(
-#   chaos_engineering_tests keystone_agents keystone_core keystone_concurrency
-#   keystone_simulation GTest::gtest_main)
-#
-# gtest_discover_tests(chaos_engineering_tests DISCOVERY_TIMEOUT 10)
+# E2E distributed gRPC tests removed: they exercised the HMAS gRPC
+# coordinator/registry orchestration layer now living in ProjectAgamemnon
+# (ADR-015/016).
 
 # Unit Tests
 add_executable(
   unit_tests
-  # test_message_bus.cpp DISABLED: includes agents/chief_architect_agent.hpp, agents/task_agent.hpp (ADR-006)
+  # Agent-behavior unit tests (test_message_bus, test_async_task_agent,
+  # test_message_priority, test_agent_core, test_agent_concepts,
+  # test_coordination_state, test_task_cancellation) were removed: the agent
+  # hierarchy was extracted to ProjectAgamemnon per ADR-015. Transport
+  # decoupling is covered by test_message_sink (non-agent IMessageSink routing).
+  tests/unit/test_message_sink.cpp # Part A: transport decoupled from agents
+  tests/unit/test_message.cpp # Coverage: KeystoneMessage/Response factories
+  tests/unit/test_message_bus.cpp # Coverage: MessageBus routing/NATS/scheduler
   tests/unit/test_message_serializer.cpp
-  # DISABLED: Async API not yet implemented
-  # tests/unit/test_message_bus_async.cpp
-  # tests/unit/test_async_task_agent.cpp
-  # test_message_priority.cpp DISABLED: includes agents/agent_core.hpp (ADR-006)
-  # test_agent_core.cpp DISABLED: includes agents/agent_core.hpp (ADR-006)
-  tests/unit/test_agent_id_interning.cpp  # Phase A2: Agent ID interning tests
+  tests/unit/test_agent_id_interning.cpp # Phase A2: Agent ID interning tests
   tests/unit/test_metrics.cpp
   tests/unit/test_deadline_scheduling.cpp
   tests/unit/test_profiling.cpp # Phase D: Profiling tests
@@ -391,79 +324,77 @@ add_executable(
   # heartbeat monitoring
   tests/unit/test_circuit_breaker.cpp # Phase 5.4: Chaos engineering - circuit
   # breaker
-  # test_agent_concepts.cpp DISABLED: includes agents/ headers (ADR-006)
-  # test_health_check_server.cpp moved to monitoring_unit_tests (Issue #93)
-  # test_coordination_state.cpp DISABLED: includes agents/coordination_state.hpp (ADR-006)
-  # test_task_cancellation.cpp DISABLED: includes agents/async_agent.hpp (ADR-006)
-  tests/unit/test_security_regression.cpp # PR #1: Security vulnerability regression tests
-  tests/unit/test_agent_types.cpp # PR #2: AgentLevel enum and type definitions (core/agent_types.hpp only)
-  # test_subject_validator.cpp DISABLED: includes agents/task_agent.hpp (ADR-006)
+  tests/unit/test_health_check_server.cpp # Phase 6.7: Health check endpoints
+                                          # (C4)
+  tests/unit/test_security_regression.cpp # PR #1: Security vulnerability
+                                          # regression tests
+  tests/unit/test_agent_types.cpp # PR #2: AgentLevel enum and type definitions
+  tests/unit/test_nats_connection.cpp # Issue #88: NATS reconnection callbacks
+  tests/unit/test_subject_validator.cpp # Issue #280: NATS wildcard-aware token
+                                        # validation
+  tests/unit/test_nats_status.cpp # Issue #88: NATS connection status tracker
 )
 
-# Add gRPC test fixture if gRPC is enabled (Phase 2.2: Issue #53)
-if(ENABLE_GRPC)
-  target_sources(unit_tests PRIVATE tests/fixtures/grpc_test_fixture.cpp
-                                     tests/unit/test_grpc_tls.cpp
-                                     tests/unit/test_task_phase_utils.cpp)  # Issue #95
-  target_include_directories(unit_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-  target_link_libraries(unit_tests keystone_core keystone_concurrency
-                        keystone_network GTest::gtest_main)
-else()
-  target_link_libraries(unit_tests keystone_core keystone_concurrency
-                        GTest::gtest_main)
-endif()
+# The gRPC test fixture (grpc_test_fixture.cpp) and TLS test (test_grpc_tls.cpp)
+# were removed with the HMAS orchestration layer (ADR-015/016).
+target_link_libraries(unit_tests keystone_core keystone_concurrency
+                      keystone_transport GTest::gtest_main)
 
-gtest_discover_tests(unit_tests)
+gtest_discover_tests(unit_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 300
+                     PROPERTIES LABELS unit)
 
-# Profiling Tests (Phase 2.3 - Issue #53)
-# Separate test suite for profiling tests (slow, opt-in)
+# Profiling Tests (Phase 2.3 - Issue #53) Separate test suite for profiling
+# tests (slow, opt-in)
 if(ENABLE_PROFILING)
-  add_executable(
-    profiling_tests
-    tests/unit/test_profiling.cpp
-  )
+  add_executable(profiling_tests tests/unit/test_profiling.cpp)
 
   target_compile_definitions(profiling_tests PRIVATE KEYSTONE_PROFILE=1)
 
   target_link_libraries(profiling_tests keystone_core GTest::gtest_main)
 
-  gtest_discover_tests(profiling_tests)
+  gtest_discover_tests(profiling_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT
+                       300 PROPERTIES LABELS unit)
 
   message(STATUS "Profiling tests enabled (ENABLE_PROFILING=ON)")
 else()
-  message(STATUS "Profiling tests disabled. Use -DENABLE_PROFILING=ON to enable.")
+  message(
+    STATUS "Profiling tests disabled. Use -DENABLE_PROFILING=ON to enable.")
 endif()
 
-# Unit Tests - Agent Classes (Stream C Phase C2: Issue #45)
-# DISABLED: keystone_agents moved to ProjectAgamemnon (ADR-006); these tests
-# belong in ProjectAgamemnon alongside the agent implementations.
-# add_executable(agent_unit_tests
-#   tests/unit/test_task_agent.cpp
-#   tests/unit/test_chief_architect_agent.cpp
-#   tests/unit/test_module_lead_agent.cpp
-#   tests/unit/test_component_lead_agent.cpp
-# )
-# target_link_libraries(agent_unit_tests keystone_agents keystone_core keystone_concurrency GTest::gtest_main GTest::gmock)
-# gtest_discover_tests(agent_unit_tests)
+# Agent-class unit tests removed: the agent hierarchy was extracted to
+# ProjectAgamemnon per ADR-015.
 
 # Unit Tests - Concurrency (Phase A)
 add_executable(
   concurrency_unit_tests
   tests/unit/test_task.cpp
   tests/unit/test_thread_pool.cpp
-  # DISABLED: Compilation error - private constructor access
-  # tests/unit/test_work_stealing_queue.cpp
+  tests/unit/test_work_stealing_queue.cpp
   tests/unit/test_logger.cpp
   tests/unit/test_pull_or_steal.cpp
   tests/unit/test_work_stealing_scheduler.cpp
   tests/unit/test_cpu_affinity.cpp # Phase D.2: CPU affinity tests
-  tests/unit/test_scheduler_backoff.cpp # Stream C1: 3-phase backoff tests
 )
 
 target_link_libraries(concurrency_unit_tests keystone_concurrency keystone_core
                       GTest::gtest_main)
 
-gtest_discover_tests(concurrency_unit_tests)
+gtest_discover_tests(concurrency_unit_tests DISCOVERY_MODE PRE_TEST
+                     DISCOVERY_TIMEOUT 300 PROPERTIES LABELS unit)
+
+# Stream C1: 3-phase backoff tests. Kept in their own binary and marked
+# RUN_SERIAL because they assert wall-clock latency bounds: under `ctest -jN`
+# the other scheduler suites saturate the runner's cores and inflate the
+# measured SPIN/SLEEP wake-up latencies past their assertions.
+add_executable(scheduler_backoff_tests tests/unit/test_scheduler_backoff.cpp
+                                       tests/unit/test_scheduler_sleep.cpp)
+
+target_link_libraries(scheduler_backoff_tests keystone_concurrency
+                      keystone_core GTest::gtest_main)
+
+gtest_discover_tests(
+  scheduler_backoff_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 300
+  PROPERTIES RUN_SERIAL TRUE LABELS unit)
 
 # Unit Tests - Simulation (Phase D.3)
 add_executable(
@@ -475,59 +406,110 @@ add_executable(
 target_link_libraries(simulation_unit_tests keystone_simulation
                       keystone_concurrency keystone_core GTest::gtest_main)
 
-gtest_discover_tests(simulation_unit_tests)
+gtest_discover_tests(simulation_unit_tests DISCOVERY_MODE PRE_TEST
+                     DISCOVERY_TIMEOUT 300 PROPERTIES LABELS unit)
 
-# Integration Tests (Phase C3: Registry integration tests)
-# DISABLED: keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(registry_integration_tests tests/integration/test_registry_integration.cpp)
-# target_link_libraries(registry_integration_tests keystone_agents keystone_core GTest::gtest_main)
-# gtest_discover_tests(registry_integration_tests)
+# Transport library — NATS connection with TLS support (issue #122),
+# NATSListener pull-based fetch loop (issues #178, #205, #307), and
+# TransparentBridge automatic off-host forwarding (issue #512).
+add_library(
+  keystone_transport
+  src/transport/nats_connection.cpp src/network/nats_listener.cpp
+  src/transport/transparent_bridge.cpp)
 
-# Integration Tests: NATS transport pipeline (Issue #135)
-# DISABLED: test_nats_integration.cpp includes agents/task_agent.hpp (ADR-006).
-# Needs to be rewritten with a plain subscriber stub before re-enabling.
-# add_executable(nats_integration_tests tests/integration/test_nats_integration.cpp)
-# target_link_libraries(nats_integration_tests keystone_core GTest::gtest_main)
-# gtest_discover_tests(nats_integration_tests)
+target_include_directories(
+  keystone_transport PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+                            $<INSTALL_INTERFACE:include/keystone>)
+
+target_link_libraries(keystone_transport PUBLIC nats spdlog::spdlog fmt::fmt
+                                                keystone_core)
+
+# Explicitly add spdlog and fmt include directories for Conan packages
+target_include_directories(
+  keystone_transport PUBLIC ${spdlog_INCLUDE_DIRS_RELEASE}
+                            ${fmt_INCLUDE_DIRS_RELEASE})
+
+# Daemon — production service binary (issue #513) Must come after keystone_core
+# and keystone_transport are defined.
+add_subdirectory(src/daemon)
+
+# Unit Tests — NATS transport (issue #122)
+add_executable(transport_unit_tests tests/unit/test_nats_connection.cpp)
+
+target_link_libraries(transport_unit_tests keystone_transport GTest::gtest_main)
+
+gtest_discover_tests(transport_unit_tests DISCOVERY_MODE PRE_TEST
+                     DISCOVERY_TIMEOUT 300 PROPERTIES LABELS unit)
+
+# Unit Tests — TransparentBridge (issue #512)
+add_executable(bridge_unit_tests tests/unit/test_transparent_bridge.cpp)
+
+target_link_libraries(bridge_unit_tests keystone_transport keystone_core
+                      GTest::gtest_main)
+
+gtest_discover_tests(bridge_unit_tests DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT
+                     300 PROPERTIES LABELS unit)
+
+# Registry and NATS agent-integration tests removed: they exercised the agent
+# hierarchy (TaskAgent inbox/coordination) that was extracted to
+# ProjectAgamemnon per ADR-015. Registry/routing decoupling is covered by
+# test_message_sink and the subject-validator MessageBus tests; NATS transport
+# is covered by transport_unit_tests and bridge_unit_tests.
+
+# TLS Handshake Integration Tests (Issue #275) Opt-in: requires nats-server and
+# openssl on PATH at test runtime. Disabled by default so CI environments
+# without nats-server are not broken.
+option(
+  ENABLE_TLS_INTEGRATION_TESTS
+  "Enable TLS handshake integration tests (requires nats-server and openssl)"
+  OFF)
+
+if(ENABLE_TLS_INTEGRATION_TESTS)
+  add_executable(tls_integration_tests
+                 tests/integration/test_tls_integration.cpp)
+
+  target_link_libraries(tls_integration_tests keystone_transport
+                        GTest::gtest_main)
+
+  gtest_discover_tests(tls_integration_tests DISCOVERY_MODE PRE_TEST
+                       DISCOVERY_TIMEOUT 300)
+
+  message(
+    STATUS "TLS integration tests enabled (ENABLE_TLS_INTEGRATION_TESTS=ON)")
+else()
+  message(
+    STATUS
+      "TLS integration tests disabled. Use -DENABLE_TLS_INTEGRATION_TESTS=ON to enable (requires nats-server + openssl)."
+  )
+endif()
+# Integration Tests: SIGTERM mid-flight graceful shutdown (Issue #303)
+add_executable(scheduler_sigterm_tests
+               tests/integration/test_scheduler_sigterm.cpp)
+
+target_link_libraries(scheduler_sigterm_tests keystone_concurrency
+                      keystone_core GTest::gtest_main)
+
+gtest_discover_tests(scheduler_sigterm_tests DISCOVERY_MODE PRE_TEST
+                     DISCOVERY_TIMEOUT 300)
 
 # Add test target
 add_custom_target(
   run_tests
   COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
-  DEPENDS # DISABLED: basic_delegation_tests (ADR-006)
-          # DISABLED: task_cancellation_tests (ADR-006)
-          # DISABLED: module_coordination_tests (ADR-006)
-          # DISABLED: component_coordination_tests (ADR-006)
-          # DISABLED: async_delegation_tests (ADR-006)
-          # DISABLED: async_agents_tests (Phase 6)
-          distributed_hierarchy_tests
-          # DISABLED: multi_component_tests (Phase 4)
-          # DISABLED: chaos_engineering_tests (Phase 5)
+  DEPENDS distributed_hierarchy_tests
           unit_tests
           concurrency_unit_tests
           simulation_unit_tests
-          # DISABLED: registry_integration_tests (ADR-006)
-          # DISABLED: nats_integration_tests (ADR-006, uses task_agent.hpp)
-  COMMENT "Running all ProjectKeystone tests with failure output")
+          transport_unit_tests
+          bridge_unit_tests
+          scheduler_sigterm_tests
+          # Agent-delegation, registry, and NATS-agent integration test targets
+          # were removed: the agent hierarchy was extracted to ProjectAgamemnon
+          # (ADR-015).
+  COMMENT "Running all Keystone tests with failure output")
 
-# Daemon executable (Issue #93: health check endpoint for Nomad/Argus)
-add_executable(keystone_daemon src/daemon/main.cpp)
-target_link_libraries(keystone_daemon PRIVATE keystone_core)
-
-# Unit Tests - Monitoring (Issue #93: NatsStatusTracker + /v1/health endpoint)
-add_executable(
-  monitoring_unit_tests
-  tests/unit/test_health_check_server.cpp
-  tests/unit/test_nats_status.cpp
-  tests/unit/test_health_v1_endpoint.cpp
-)
-target_link_libraries(monitoring_unit_tests keystone_core GTest::gtest_main)
-gtest_discover_tests(monitoring_unit_tests)
-
-# Benchmarks
-# Phase 3.1: Hierarchy benchmarks DISABLED — keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(hierarchy_benchmarks benchmarks/hierarchy_performance.cpp)
-# target_link_libraries(hierarchy_benchmarks keystone_agents keystone_core keystone_concurrency benchmark::benchmark)
+# Agent hierarchy / message-bus / registry benchmarks removed: they exercised
+# the agent hierarchy extracted to ProjectAgamemnon per ADR-015.
 
 # Phase D.2: Message pool performance benchmarks
 add_executable(message_pool_benchmarks benchmarks/message_pool_performance.cpp)
@@ -542,14 +524,11 @@ target_link_libraries(distributed_benchmarks keystone_simulation
                       keystone_concurrency keystone_core benchmark::benchmark)
 
 # P2-06: String allocation profiling benchmarks
-add_executable(string_allocation_benchmarks benchmarks/string_allocation_profiling.cpp)
+add_executable(string_allocation_benchmarks
+               benchmarks/string_allocation_profiling.cpp)
 
 target_link_libraries(string_allocation_benchmarks keystone_core
                       benchmark::benchmark)
-
-# Phase A2: Registry performance benchmarks DISABLED — keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(registry_performance_benchmarks benchmarks/registry_performance.cpp)
-# target_link_libraries(registry_performance_benchmarks keystone_agents keystone_core benchmark::benchmark)
 
 # P2-06: Simple profiling harness for valgrind massif
 add_executable(profile_allocations benchmarks/profile_allocations.cpp)
@@ -557,17 +536,11 @@ add_executable(profile_allocations benchmarks/profile_allocations.cpp)
 target_link_libraries(profile_allocations keystone_core)
 
 # Stream C1: Scheduler backoff benchmarks
-add_executable(scheduler_backoff_benchmarks benchmarks/scheduler_backoff_benchmark.cpp)
+add_executable(scheduler_backoff_benchmarks
+               benchmarks/scheduler_backoff_benchmark.cpp)
 
-target_link_libraries(scheduler_backoff_benchmarks keystone_concurrency keystone_core benchmark::benchmark)
-
-# Phase 3.1: Message bus performance benchmarks DISABLED — keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(message_bus_performance_benchmarks benchmarks/message_bus_performance.cpp)
-# target_link_libraries(message_bus_performance_benchmarks keystone_agents keystone_core benchmark::benchmark)
-
-# Phase 6.7 M1: Load testing DISABLED — keystone_agents moved to ProjectAgamemnon (ADR-006)
-# add_executable(hmas_load_test tests/load/hmas_load_test.cpp)
-# target_link_libraries(hmas_load_test keystone_agents keystone_core keystone_concurrency)
+target_link_libraries(scheduler_backoff_benchmarks keystone_concurrency
+                      keystone_core benchmark::benchmark)
 
 # Phase 9.2: Fuzz testing targets (requires -DENABLE_FUZZING=ON
 # -DCMAKE_CXX_COMPILER=clang++)
@@ -578,11 +551,10 @@ if(ENABLE_FUZZING)
   target_link_options(fuzz_message_serialization PRIVATE ${FUZZING_FLAGS})
   target_link_libraries(fuzz_message_serialization keystone_core)
 
-  # Fuzz test: Message bus routing
-  add_executable(fuzz_message_bus_routing fuzz/fuzz_message_bus_routing.cpp)
-  target_compile_options(fuzz_message_bus_routing PRIVATE ${FUZZING_FLAGS})
-  target_link_options(fuzz_message_bus_routing PRIVATE ${FUZZING_FLAGS})
-  target_link_libraries(fuzz_message_bus_routing keystone_core)
+  # Message-bus routing fuzz target removed: it fuzzed agent-routed delivery via
+  # the agent hierarchy extracted to ProjectAgamemnon per ADR-015. Serializer,
+  # subject-validator, work-stealing, and retry-policy fuzzers remain and cover
+  # the transport core's untrusted-input surface.
 
   # Fuzz test: Work-stealing scheduler
   add_executable(fuzz_work_stealing fuzz/fuzz_work_stealing.cpp)
@@ -596,69 +568,50 @@ if(ENABLE_FUZZING)
   target_link_options(fuzz_retry_policy PRIVATE ${FUZZING_FLAGS})
   target_link_libraries(fuzz_retry_policy keystone_core)
 
+  # Fuzz test: Subject validator
+  add_executable(fuzz_subject_validator fuzz/fuzz_subject_validator.cpp)
+  target_compile_options(fuzz_subject_validator PRIVATE ${FUZZING_FLAGS})
+  target_link_options(fuzz_subject_validator PRIVATE ${FUZZING_FLAGS})
+  target_link_libraries(fuzz_subject_validator keystone_core)
+
   message(STATUS "Fuzz testing targets enabled:")
   message(STATUS "  - fuzz_message_serialization")
-  message(STATUS "  - fuzz_message_bus_routing")
   message(STATUS "  - fuzz_work_stealing")
   message(STATUS "  - fuzz_retry_policy")
+  message(STATUS "  - fuzz_subject_validator")
   message(STATUS "Run with: ./<fuzz_target> -max_len=4096 -runs=1000000")
 endif()
 
-# ============================================================================
+# =====================================================================#
 # Installation Rules
-# ============================================================================
-
+# =====================================================================
 include(GNUInstallDirs)
+
+# Allocation-local stdio attachment; no scheduler, stream, or consumer creation.
+add_subdirectory(src/fleet)
 
 # Install runtime libraries (keystone package)
 install(
   TARGETS keystone_core keystone_concurrency keystone_simulation
-  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    COMPONENT keystone
-  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    COMPONENT keystone-dev
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    COMPONENT keystone
-)
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT keystone
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT keystone-dev
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT keystone)
 
-# Install network library if gRPC is enabled
-if(ENABLE_GRPC)
-  install(
-    TARGETS keystone_network
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-      COMPONENT keystone
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-      COMPONENT keystone-dev
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-      COMPONENT keystone
-  )
-endif()
-
-# ============================================================================
-# Version Information (needed early for CMake package config)
-# ============================================================================
-
-set(CPACK_PACKAGE_VERSION_MAJOR "0")
-set(CPACK_PACKAGE_VERSION_MINOR "1")
-set(CPACK_PACKAGE_VERSION_PATCH "0")
-set(CPACK_PACKAGE_VERSION "${CPACK_PACKAGE_VERSION_MAJOR}.${CPACK_PACKAGE_VERSION_MINOR}.${CPACK_PACKAGE_VERSION_PATCH}")
+# =====================================================================# Version
+# Information (needed early for CMake package config)
+# =====================================================================
+set(CPACK_PACKAGE_VERSION_MAJOR "${PROJECT_VERSION_MAJOR}")
+set(CPACK_PACKAGE_VERSION_MINOR "${PROJECT_VERSION_MINOR}")
+set(CPACK_PACKAGE_VERSION_PATCH "${PROJECT_VERSION_PATCH}")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 
 # Install public headers (keystone-dev package)
 install(
   DIRECTORY ${PROJECT_SOURCE_DIR}/include/
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/keystone
   COMPONENT keystone-dev
-  FILES_MATCHING PATTERN "*.hpp"
-)
-
-# Install generated proto headers if gRPC is enabled
-if(ENABLE_GRPC AND EXISTS ${PROJECT_SOURCE_DIR}/proto/hmas_coordinator.proto)
-  install(
-    FILES ${GRPC_HDRS} ${PROTO_HDRS}
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/keystone/proto
-    COMPONENT keystone-dev
-  )
-endif()
+  FILES_MATCHING
+  PATTERN "*.hpp")
 
 # Configure and install CMake package configuration files (keystone-dev package)
 include(CMakePackageConfigHelpers)
@@ -667,34 +620,27 @@ configure_package_config_file(
   ${PROJECT_SOURCE_DIR}/cmake/KeystoneConfig.cmake.in
   ${CMAKE_CURRENT_BINARY_DIR}/KeystoneConfig.cmake
   INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Keystone
-  PATH_VARS CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR
-)
+  PATH_VARS CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR)
 
 write_basic_package_version_file(
   ${CMAKE_CURRENT_BINARY_DIR}/KeystoneConfigVersion.cmake
   VERSION ${CPACK_PACKAGE_VERSION}
-  COMPATIBILITY SameMajorVersion
-)
+  COMPATIBILITY SameMajorVersion)
 
 install(
-  FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/KeystoneConfig.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/KeystoneConfigVersion.cmake
+  FILES ${CMAKE_CURRENT_BINARY_DIR}/KeystoneConfig.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/KeystoneConfigVersion.cmake
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Keystone
-  COMPONENT keystone-dev
-)
+  COMPONENT keystone-dev)
 
-# Install documentation (keystone + keystone-doc packages)
-# Core documentation goes to keystone package
+# Install documentation (keystone + keystone-doc packages) Core documentation
+# goes to keystone package
 install(
-  FILES
-    ${PROJECT_SOURCE_DIR}/README.md
-    ${PROJECT_SOURCE_DIR}/CLAUDE.md
-    ${PROJECT_SOURCE_DIR}/LICENSE
+  FILES ${PROJECT_SOURCE_DIR}/README.md ${PROJECT_SOURCE_DIR}/AGENTS.md
+        ${PROJECT_SOURCE_DIR}/LICENSE
   DESTINATION ${CMAKE_INSTALL_DOCDIR}
   COMPONENT keystone
-  OPTIONAL
-)
+  OPTIONAL)
 
 # Extended documentation goes to keystone-doc package
 install(
@@ -702,131 +648,105 @@ install(
   DESTINATION ${CMAKE_INSTALL_DOCDIR}
   COMPONENT keystone-doc
   FILES_MATCHING
-    PATTERN "*.md"
-    PATTERN "*.txt"
-    PATTERN "*.pdf"
-  PATTERN "issues" EXCLUDE
-)
+  PATTERN "*.md"
+  PATTERN "*.txt"
+  PATTERN "*.pdf"
+  PATTERN "issues" EXCLUDE)
 
 # Install test executables (keystone-test package)
-# Note: basic_delegation_tests, module_coordination_tests, component_coordination_tests,
-# async_delegation_tests, registry_integration_tests disabled (ADR-006, keystone_agents removed)
 install(
-  TARGETS
-    distributed_hierarchy_tests
-    unit_tests
-    concurrency_unit_tests
-    simulation_unit_tests
-    # nats_integration_tests disabled (ADR-006, see above)
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/tests
-  COMPONENT keystone-test
-)
-
-# Install gRPC tests if enabled
-if(ENABLE_GRPC)
-  install(
-    TARGETS distributed_grpc_tests
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/tests
-    COMPONENT keystone-test
-  )
-endif()
+  TARGETS distributed_hierarchy_tests unit_tests concurrency_unit_tests
+          simulation_unit_tests transport_unit_tests bridge_unit_tests
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/tests COMPONENT keystone-test)
 
 # Install benchmarks (keystone-misc package)
 install(
-  TARGETS
-    message_pool_benchmarks
-    distributed_benchmarks
+  TARGETS message_pool_benchmarks distributed_benchmarks
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/benchmarks
-  COMPONENT keystone-misc
-  OPTIONAL
-)
-
-# hmas_load_test install disabled (ADR-006, keystone_agents removed)
+          COMPONENT keystone-misc
+          OPTIONAL)
 
 # Install fuzz testing targets if enabled (keystone-misc package)
 if(ENABLE_FUZZING)
   install(
-    TARGETS
-      fuzz_message_serialization
-      fuzz_message_bus_routing
-      fuzz_work_stealing
-      fuzz_retry_policy
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/fuzz
-    COMPONENT keystone-misc
-  )
+    TARGETS fuzz_message_serialization fuzz_work_stealing fuzz_retry_policy
+            fuzz_subject_validator
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}/fuzz COMPONENT keystone-misc)
 endif()
 
 # Install build scripts and Docker files (keystone-dev package)
 install(
-  FILES
-    ${PROJECT_SOURCE_DIR}/Dockerfile
-    ${PROJECT_SOURCE_DIR}/docker-compose.yaml
+  FILES ${PROJECT_SOURCE_DIR}/Dockerfile
+        ${PROJECT_SOURCE_DIR}/docker-compose.yaml
   DESTINATION ${CMAKE_INSTALL_DOCDIR}/build
   COMPONENT keystone-dev
-  OPTIONAL
-)
+  OPTIONAL)
 
-# Install proto files for development (keystone-dev package)
-if(ENABLE_GRPC)
-  install(
-    DIRECTORY ${PROJECT_SOURCE_DIR}/proto/
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/keystone/proto
-    COMPONENT keystone-dev
-    FILES_MATCHING PATTERN "*.proto"
-  )
-endif()
+# Proto files removed with the HMAS orchestration layer (ADR-015/016); Keystone
+# no longer ships any .proto definitions.
 
-# ============================================================================
-# CPack Configuration
-# ============================================================================
-
-set(CPACK_PACKAGE_NAME "ProjectKeystone")
-set(CPACK_PACKAGE_VENDOR "ProjectKeystone Development Team")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Hierarchical Multi-Agent System (HMAS) in C++20")
+# =====================================================================# CPack
+# Configuration
+# =====================================================================
+set(CPACK_PACKAGE_NAME "Keystone")
+set(CPACK_PACKAGE_VENDOR "Keystone Development Team")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+    "Pure C++20 message transport library (NATS bridge, message bus)")
 # Version already defined earlier for CMake package config
-set(CPACK_PACKAGE_CONTACT "projectkeystone@example.com")
-set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/projectkeystone/hmas")
+set(CPACK_PACKAGE_CONTACT
+    "Keystone Maintainers <noreply@homericintelligence.dev>")
+set(CPACK_PACKAGE_HOMEPAGE_URL
+    "https://github.com/HomericIntelligence/Keystone")
 
 # Resource files
 set(CPACK_RESOURCE_FILE_LICENSE "${PROJECT_SOURCE_DIR}/LICENSE")
 set(CPACK_RESOURCE_FILE_README "${PROJECT_SOURCE_DIR}/README.md")
 
 # Component-based packaging
-set(CPACK_COMPONENTS_ALL keystone keystone-dev keystone-doc keystone-test keystone-misc)
+set(CPACK_COMPONENTS_ALL keystone keystone-dev keystone-doc keystone-test
+                         keystone-misc)
+set(CPACK_COMPONENTS_GROUPING ONE_PER_GROUP)
 
 # Component descriptions
 set(CPACK_COMPONENT_KEYSTONE_DISPLAY_NAME "Keystone Runtime Libraries")
 set(CPACK_COMPONENT_KEYSTONE_DESCRIPTION
-    "Core runtime libraries for ProjectKeystone HMAS. Includes message bus, agents, concurrency, and simulation libraries.")
+    "Core runtime libraries for Keystone transport. Includes message bus, NATS transport, concurrency, and simulation libraries."
+)
 set(CPACK_COMPONENT_KEYSTONE_REQUIRED ON)
 set(CPACK_COMPONENT_KEYSTONE_GROUP "Runtime")
 
 set(CPACK_COMPONENT_KEYSTONE-DEV_DISPLAY_NAME "Keystone Development Files")
 set(CPACK_COMPONENT_KEYSTONE-DEV_DESCRIPTION
-    "Development files for building applications with ProjectKeystone. Includes headers, static libraries, CMake targets, and build documentation.")
+    "Development files for building applications with Keystone. Includes headers, static libraries, CMake targets, and build documentation."
+)
 set(CPACK_COMPONENT_KEYSTONE-DEV_GROUP "Development")
 set(CPACK_COMPONENT_KEYSTONE-DEV_DEPENDS keystone)
 
 set(CPACK_COMPONENT_KEYSTONE-DOC_DISPLAY_NAME "Keystone Documentation")
 set(CPACK_COMPONENT_KEYSTONE-DOC_DESCRIPTION
-    "Complete documentation for ProjectKeystone including architecture guides, API references, phase plans, and deployment guides.")
+    "Complete documentation for Keystone including architecture guides, API references, phase plans, and deployment guides."
+)
 set(CPACK_COMPONENT_KEYSTONE-DOC_GROUP "Documentation")
 
 set(CPACK_COMPONENT_KEYSTONE-TEST_DISPLAY_NAME "Keystone Test Suite")
 set(CPACK_COMPONENT_KEYSTONE-TEST_DESCRIPTION
-    "Comprehensive test suite for QA validation. Includes unit tests, E2E tests, and integration tests for all HMAS components.")
+    "Comprehensive test suite for QA validation. Includes unit tests, E2E tests, and integration tests for all HMAS components."
+)
 set(CPACK_COMPONENT_KEYSTONE-TEST_GROUP "Testing")
 set(CPACK_COMPONENT_KEYSTONE-TEST_DEPENDS keystone)
 
 set(CPACK_COMPONENT_KEYSTONE-MISC_DISPLAY_NAME "Keystone Miscellaneous Tools")
 set(CPACK_COMPONENT_KEYSTONE-MISC_DESCRIPTION
-    "Additional tools and utilities including benchmarks, load testing tools, and fuzz testing targets.")
+    "Additional tools and utilities including benchmarks, load testing tools, and fuzz testing targets."
+)
 set(CPACK_COMPONENT_KEYSTONE-MISC_GROUP "Tools")
 set(CPACK_COMPONENT_KEYSTONE-MISC_DEPENDS keystone)
 
 # Component groups
-set(CPACK_COMPONENT_GROUP_RUNTIME_DESCRIPTION "Runtime libraries and essential files")
-set(CPACK_COMPONENT_GROUP_DEVELOPMENT_DESCRIPTION "Development tools and headers")
+set(CPACK_COMPONENT_GROUP_RUNTIME_DESCRIPTION
+    "Runtime libraries and essential files")
+set(CPACK_COMPONENT_GROUP_DEVELOPMENT_DESCRIPTION
+    "Development tools and headers")
 set(CPACK_COMPONENT_GROUP_DOCUMENTATION_DESCRIPTION "Documentation and guides")
 set(CPACK_COMPONENT_GROUP_TESTING_DESCRIPTION "Test suites for QA")
 set(CPACK_COMPONENT_GROUP_TOOLS_DESCRIPTION "Benchmarking and utility tools")
@@ -838,41 +758,48 @@ set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_ENABLE_COMPONENT_DEPENDS ON)
 set(CPACK_DEB_COMPONENT_INSTALL ON)
 
-# DEB package dependencies
-set(CPACK_DEBIAN_KEYSTONE_PACKAGE_NAME "libkeystone0")
-set(CPACK_DEBIAN_KEYSTONE_PACKAGE_DEPENDS "libc6 (>= 2.34), libstdc++6 (>= 12)")
+# Package metadata uses the effective group name, not the install component.
+# Keep the names already emitted by grouped CPack packaging. Derive runtime
+# dependencies and their ABI versions from the packaged ELF files.
+set(CPACK_DEBIAN_RUNTIME_PACKAGE_NAME "keystone-runtime")
+set(CPACK_DEBIAN_RUNTIME_PACKAGE_SHLIBDEPS ON)
 
-set(CPACK_DEBIAN_KEYSTONE-DEV_PACKAGE_NAME "libkeystone-dev")
-set(CPACK_DEBIAN_KEYSTONE-DEV_PACKAGE_DEPENDS "libkeystone0 (= ${CPACK_PACKAGE_VERSION}), cmake (>= 3.20)")
-set(CPACK_DEBIAN_KEYSTONE-DEV_PACKAGE_SUGGESTS "ninja-build, clang-format")
+set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_NAME "keystone-development")
+set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_DEPENDS
+    "keystone-runtime (= ${CPACK_PACKAGE_VERSION}), cmake (>= 3.20)")
+set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_SUGGESTS "ninja-build, clang-format")
 
-set(CPACK_DEBIAN_KEYSTONE-DOC_PACKAGE_NAME "keystone-doc")
-set(CPACK_DEBIAN_KEYSTONE-DOC_PACKAGE_ARCHITECTURE "all")
+set(CPACK_DEBIAN_DOCUMENTATION_PACKAGE_NAME "keystone-documentation")
+set(CPACK_DEBIAN_DOCUMENTATION_PACKAGE_ARCHITECTURE "all")
 
-set(CPACK_DEBIAN_KEYSTONE-TEST_PACKAGE_NAME "keystone-test")
-set(CPACK_DEBIAN_KEYSTONE-TEST_PACKAGE_DEPENDS "libkeystone0 (= ${CPACK_PACKAGE_VERSION})")
+set(CPACK_DEBIAN_TESTING_PACKAGE_NAME "keystone-testing")
+set(CPACK_DEBIAN_TESTING_PACKAGE_DEPENDS
+    "keystone-runtime (= ${CPACK_PACKAGE_VERSION})")
 
-set(CPACK_DEBIAN_KEYSTONE-MISC_PACKAGE_NAME "keystone-tools")
-set(CPACK_DEBIAN_KEYSTONE-MISC_PACKAGE_DEPENDS "libkeystone0 (= ${CPACK_PACKAGE_VERSION})")
+set(CPACK_DEBIAN_TOOLS_PACKAGE_NAME "keystone-tools")
+set(CPACK_DEBIAN_TOOLS_PACKAGE_DEPENDS
+    "keystone-runtime (= ${CPACK_PACKAGE_VERSION})")
 
 # RPM-specific settings
-set(CPACK_RPM_PACKAGE_LICENSE "MIT")
+set(CPACK_RPM_PACKAGE_LICENSE "BSD-3-Clause")
 set(CPACK_RPM_PACKAGE_GROUP "Development/Libraries")
 set(CPACK_RPM_ENABLE_COMPONENT_DEPENDS ON)
 set(CPACK_RPM_COMPONENT_INSTALL ON)
 
 # RPM package names
-set(CPACK_RPM_KEYSTONE_PACKAGE_NAME "keystone")
-set(CPACK_RPM_KEYSTONE-DEV_PACKAGE_NAME "keystone-devel")
-set(CPACK_RPM_KEYSTONE-DOC_PACKAGE_NAME "keystone-doc")
-set(CPACK_RPM_KEYSTONE-TEST_PACKAGE_NAME "keystone-test")
-set(CPACK_RPM_KEYSTONE-MISC_PACKAGE_NAME "keystone-tools")
+set(CPACK_RPM_RUNTIME_PACKAGE_NAME "keystone-Runtime")
+set(CPACK_RPM_DEVELOPMENT_PACKAGE_NAME "keystone-Development")
+set(CPACK_RPM_DOCUMENTATION_PACKAGE_NAME "keystone-Documentation")
+set(CPACK_RPM_TESTING_PACKAGE_NAME "keystone-Testing")
+set(CPACK_RPM_TOOLS_PACKAGE_NAME "keystone-Tools")
 
-# RPM package dependencies
-set(CPACK_RPM_KEYSTONE_PACKAGE_REQUIRES "glibc >= 2.34")
-set(CPACK_RPM_KEYSTONE-DEV_PACKAGE_REQUIRES "keystone = ${CPACK_PACKAGE_VERSION}, cmake >= 3.20")
-set(CPACK_RPM_KEYSTONE-TEST_PACKAGE_REQUIRES "keystone = ${CPACK_PACKAGE_VERSION}")
-set(CPACK_RPM_KEYSTONE-MISC_PACKAGE_REQUIRES "keystone = ${CPACK_PACKAGE_VERSION}")
+# Keep RPM's automatic ELF requirements/provides; add package-level edges.
+set(CPACK_RPM_DEVELOPMENT_PACKAGE_REQUIRES
+    "keystone-Runtime = ${CPACK_PACKAGE_VERSION}, cmake >= 3.20")
+set(CPACK_RPM_TESTING_PACKAGE_REQUIRES
+    "keystone-Runtime = ${CPACK_PACKAGE_VERSION}")
+set(CPACK_RPM_TOOLS_PACKAGE_REQUIRES
+    "keystone-Runtime = ${CPACK_PACKAGE_VERSION}")
 
 # Archive settings (TGZ, ZIP)
 set(CPACK_ARCHIVE_COMPONENT_INSTALL ON)
@@ -897,17 +824,10 @@ set(CPACK_SOURCE_IGNORE_FILES
     "\\.swp$"
     "\\.o$"
     "\\.a$"
-    "\\.so$"
-)
+    "\\.so$")
 
 include(CPack)
 
-# Workflow examples (optional)
-option(BUILD_EXAMPLES "Build workflow examples" OFF)
-
-if(BUILD_EXAMPLES)
-  message(STATUS "Building workflow examples...")
-  add_subdirectory(examples/workflow-examples)
-else()
-  message(STATUS "Workflow examples disabled. Use -DBUILD_EXAMPLES=ON to enable.")
-endif()
+# Workflow examples removed: they demonstrated the agent hierarchy extracted to
+# ProjectAgamemnon per ADR-015. Agent-usage examples now live in
+# ProjectAgamemnon.

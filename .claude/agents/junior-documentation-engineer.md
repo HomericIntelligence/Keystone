@@ -48,7 +48,7 @@ Level 5 Junior Engineer responsible for simple documentation tasks, formatting, 
 - ❌ Do NOT duplicate comprehensive documentation from other locations
 - ❌ Do NOT start work without a GitHub issue number
 
-See [CLAUDE.md](../../CLAUDE.md#documentation-rules) for complete documentation organization.
+See [AGENTS.md](../../AGENTS.md#documentation-rules) for complete documentation organization.
 
 
 ## GitHub Issue Workflow
@@ -153,7 +153,7 @@ gh issue view 1234
 **Comprehensive Docs** (link, don't duplicate):
 - `/notes/review/` - General review patterns
 - `docs/plan/` - Architecture and planning
-- `CLAUDE.md` - Project guidelines
+- `AGENTS.md` - Project guidelines
 
 ### Issue-Driven Development Checklist
 
@@ -175,13 +175,6 @@ gh issue view 1234
 - ❌ Do NOT create PR without linking to issue
 - ❌ Do NOT start work without GitHub issue number
 
-
-## Language Guidelines
-
-When working with Mojo code, follow patterns in
-[mojo-language-review-specialist.md](./mojo-language-review-specialist.md).
-Key principles: prefer `fn` over `def`, use `owned`/`borrowed` for memory safety, leverage SIMD for
-performance-critical code.
 
 ## Workflow
 
@@ -298,7 +291,7 @@ Use the `gh-create-pr-linked` skill to create PRs:
 
 ## Pull Request Creation
 
-See [CLAUDE.md](../../CLAUDE.md#git-workflow) for complete PR creation instructions including linking to issues,
+See [AGENTS.md](../../AGENTS.md#git-workflow) for complete PR creation instructions including linking to issues,
 verification steps, and requirements.
 
 **Quick Summary**: Commit changes, push branch, create PR with `gh pr create --issue NUMBER`, verify issue

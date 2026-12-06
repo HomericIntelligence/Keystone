@@ -161,11 +161,14 @@ create_milestone_if_needed() {
     fi
 
     echo -e "${GREEN}Creating milestone: $milestone_title${NC}"
-    gh api repos/:owner/:repo/milestones -f title="$milestone_title" -f due_on="$milestone_due_date" || true
+    if ! gh api repos/:owner/:repo/milestones -f title="$milestone_title" -f due_on="$milestone_due_date"; then
+        echo -e "${RED}warn: failed to create milestone '$milestone_title'${NC}" >&2
+        return 1
+    fi
 }
 
 # Main script
-echo -e "${BLUE}=== ProjectKeystone Phase Issues Creator ===${NC}"
+echo -e "${BLUE}=== Keystone Phase Issues Creator ===${NC}"
 echo ""
 
 # Create milestones (optional - comment out if not needed)

@@ -5,7 +5,7 @@
 
 #include "concurrency/thread_pool.hpp"
 
-#include <iostream>
+#include "concurrency/logger.hpp"
 
 namespace keystone {
 namespace concurrency {
@@ -18,9 +18,7 @@ ThreadPool::ThreadPool(size_t num_threads) {
   }
 }
 
-ThreadPool::~ThreadPool() {
-  shutdown();
-}
+ThreadPool::~ThreadPool() { shutdown(); }
 
 void ThreadPool::submit(std::function<void()> func) {
   {
@@ -54,7 +52,18 @@ void ThreadPool::shutdown() {
     shutdown_requested_.store(true);
   }
 
-  // Wake up all threads
+  // Wake workers so they process remaining items (drain phase).
+  condition_.notify_all();
+
+  // Explicitly wait for the queue to drain before signalling workers to exit.
+  // This makes the "all pending work completes before shutdown" guarantee
+  // explicit and by-design, not merely incidental.
+  {
+    std::unique_lock<std::mutex> lock(queue_mutex_);
+    drain_cv_.wait(lock, [this]() { return work_queue_.empty(); });
+  }
+
+  // Queue is now empty — wake all workers so they see the exit condition.
   condition_.notify_all();
 
   // Join all worker threads
@@ -75,8 +84,9 @@ void ThreadPool::worker_loop() {
       std::unique_lock<std::mutex> lock(queue_mutex_);
 
       // Wait for work or shutdown
-      condition_.wait(lock,
-                      [this]() { return shutdown_requested_.load() || !work_queue_.empty(); });
+      condition_.wait(lock, [this]() {
+        return shutdown_requested_.load() || !work_queue_.empty();
+      });
 
       // Exit if shutdown and no more work
       if (shutdown_requested_.load() && work_queue_.empty()) {
@@ -90,6 +100,11 @@ void ThreadPool::worker_loop() {
       } else {
         continue;  // Spurious wakeup
       }
+
+      // Notify drain waiters when the queue becomes empty after dequeueing.
+      if (work_queue_.empty()) {
+        drain_cv_.notify_all();
+      }
     }
 
     // Execute work item outside the lock
@@ -97,9 +112,9 @@ void ThreadPool::worker_loop() {
       work_item.execute();
     } catch (const std::exception& e) {
       // Log error (for now, just print to stderr)
-      std::cerr << "ThreadPool: Exception in worker: " << e.what() << std::endl;
+      Logger::error("ThreadPool: Exception in worker: {}", e.what());
     } catch (...) {
-      std::cerr << "ThreadPool: Unknown exception in worker" << std::endl;
+      Logger::error("ThreadPool: Unknown exception in worker");
     }
   }
 }

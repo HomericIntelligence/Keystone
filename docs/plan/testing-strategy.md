@@ -1,8 +1,8 @@
-# ProjectKeystone Testing Strategy
+# Keystone Testing Strategy
 
 ## Overview
 
-ProjectKeystone adopts a comprehensive, multi-tiered testing approach to ensure correctness,
+Keystone adopts a comprehensive, multi-tiered testing approach to ensure correctness,
 performance, and reliability of the hierarchical multi-agent system. The testing strategy emphasizes
 test-driven development (TDD), continuous integration, and automated validation.
 
@@ -396,7 +396,8 @@ TEST(StressTest, LongDurationStability) {
 
 **Purpose**: Ensure profiling code doesn't regress without slowing regular development
 
-**Overhead**: Profiling adds significant overhead (~1000µs per operation), making these tests too slow for per-commit CI runs. Instead, they run weekly to validate the profiling infrastructure remains functional.
+**Overhead**: Profiling adds significant overhead (~1000µs per operation), making these tests too slow for per-commit
+CI runs. Instead, they run weekly to validate the profiling infrastructure remains functional.
 
 #### Running Locally
 
@@ -413,6 +414,7 @@ cmake --build build/profiling
 #### CI Execution
 
 Profiling tests run automatically:
+
 - **Weekly**: Every Sunday at 2 AM UTC via scheduled workflow
 - **Manual**: Can be triggered via GitHub Actions workflow_dispatch
 
@@ -568,8 +570,8 @@ docker-compose up test-asan
 docker-compose up test-tsan
 
 # Or manually with Docker
-docker build --build-arg SANITIZER=address -t projectkeystone:asan .
-docker run --rm projectkeystone:asan
+docker build --build-arg SANITIZER=address -t keystone:asan .
+docker run --rm keystone:asan
 ```
 
 ### Sanitizer Options
@@ -626,13 +628,18 @@ race:^std::__atomic_base
 │ Build (All)  │  Linux, Windows, macOS
 └──────┬───────┘
        │
-       ├─────────────────────┬──────────────────┐
+
+├─────────────────────┬─────────────────
+─┐
        ▼                     ▼                  ▼
-┌──────────────┐    ┌──────────────┐   ┌──────────────┐
+┌──────────────┐    ┌──────────────┐  
+┌──────────────┐
 │  Unit Tests  │    │ Integration  │   │ Performance  │
-└──────┬───────┘    └──────┬───────┘   └──────┬───────┘
+└──────┬───────┘    └──────┬───────┘  
+└──────┬───────┘
        │                   │                  │
-       └─────────┬─────────┴──────────────────┘
+
+└─────────┬─────────┴──────────────────┘
                  ▼
          ┌──────────────┐
          │   Coverage   │

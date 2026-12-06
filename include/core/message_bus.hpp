@@ -1,32 +1,29 @@
 #pragma once
 
+#include <atomic>
+#include <concepts>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
 #include "agent_id_interning.hpp"
 #include "i_agent_registry.hpp"
 #include "i_message_router.hpp"
 #include "i_scheduler_integration.hpp"
 #include "message.hpp"
-
-#include <atomic>
-#include <memory>
-#include <mutex>
-#include <string>
-#include <unordered_map>
-#include <vector>
+#include "message_sink.hpp"
 
 // Forward declarations (must be outside namespace keystone to avoid nesting)
-namespace keystone {
-namespace agents {
-class AgentCore;
-}
-}  // namespace keystone
 namespace keystone {
 namespace concurrency {
 class WorkStealingScheduler;
 }
 }  // namespace keystone
-
-// Include concepts for compile-time agent interface verification
-#include "agents/concepts.hpp"
 
 namespace keystone {
 namespace core {
@@ -49,7 +46,9 @@ namespace core {
  * interface they need (IAgentRegistry for setup, IMessageRouter for routing,
  * ISchedulerIntegration for async configuration).
  */
-class MessageBus : public IAgentRegistry, public IMessageRouter, public ISchedulerIntegration {
+class MessageBus : public IAgentRegistry,
+                   public IMessageRouter,
+                   public ISchedulerIntegration {
  public:
   MessageBus() = default;
   ~MessageBus() = default;
@@ -94,10 +93,11 @@ class MessageBus : public IAgentRegistry, public IMessageRouter, public ISchedul
    * @throws std::runtime_error if agent_id already registered
    */
   void registerAgent(const std::string& agent_id,
-                     std::shared_ptr<agents::AgentCore> agent) override;
+                     std::shared_ptr<IMessageSink> agent) override;
 
   /**
-   * @brief Register an agent with compile-time interface verification (Issue #24)
+   * @brief Register an agent with compile-time interface verification (Issue
+   * #24)
    *
    * This templated version uses C++20 concepts to verify at compile time
    * that the agent implements the required interface:
@@ -114,15 +114,21 @@ class MessageBus : public IAgentRegistry, public IMessageRouter, public ISchedul
    *
    * Example:
    * @code
-   * auto agent = std::make_shared<ChiefArchitectAgent>("chief");
+   * // MyAgent satisfies the AgentLike concept (getAgentId() + IMessageSink).
+   * auto agent = std::make_shared<MyAgent>("worker-1");
    * bus.registerAgent(agent);  // Compile error if interface incomplete
    * @endcode
    *
-   * @tparam A Agent type satisfying the Agent concept
+   * @tparam A Agent type exposing getAgentId() and convertible to IMessageSink
    * @param agent Shared pointer to the agent
    * @throws std::runtime_error if agent_id already registered
    */
-  template <agents::Agent A>
+  template <typename A>
+    requires requires(const A& a) {
+      { a.getAgentId() } -> std::convertible_to<std::string>;
+      requires std::convertible_to<std::shared_ptr<A>,
+                                   std::shared_ptr<IMessageSink>>;
+    }
   void registerAgent(std::shared_ptr<A> agent) {
     if (!agent) {
       throw std::runtime_error("MessageBus::registerAgent: null agent pointer");
@@ -131,11 +137,11 @@ class MessageBus : public IAgentRegistry, public IMessageRouter, public ISchedul
     // Use the agent's ID
     std::string agent_id = agent->getAgentId();
 
-    // Convert to AgentCore pointer for storage
-    std::shared_ptr<agents::AgentCore> base_agent = agent;
+    // Upcast to the transport-facing sink interface for storage.
+    std::shared_ptr<IMessageSink> sink = agent;
 
     // Delegate to the existing implementation
-    registerAgent(agent_id, base_agent);
+    registerAgent(agent_id, sink);
   }
 
   /**
@@ -177,6 +183,35 @@ class MessageBus : public IAgentRegistry, public IMessageRouter, public ISchedul
    */
   std::vector<std::string> listAgents() const override;
 
+  // ========================================================================
+  // Bridge wiring for transparent NATS forwarding (Issues #206, #333)
+  // ========================================================================
+
+  /**
+   * @brief Set NATS publisher callback for off-host message forwarding
+   *
+   * When set, MessageBus will forward messages destined for off-host agents
+   * via the provided publisher function. This enables transparent bridging
+   * between local MessageBus and NATS JetStream.
+   *
+   * The publisher is called on the caller's thread after local agent lookup
+   * fails. It must be safe to call repeatedly and must not block indefinitely.
+   *
+   * @param publisher Callback function: (subject, payload) -> void
+   *                  Called when message needs off-host forwarding.
+   *                  Can be null to disable NATS forwarding.
+   */
+  void setNatsPublisher(std::function<void(std::string_view subject,
+                                           std::span<const std::byte> payload)>
+                            publisher);
+
+  /**
+   * @brief Get current NATS publisher callback (may be nullptr)
+   */
+  std::function<void(std::string_view subject,
+                     std::span<const std::byte> payload)>
+  getNatsPublisher() const;
+
  private:
   mutable std::mutex registry_mutex_;
 
@@ -185,10 +220,17 @@ class MessageBus : public IAgentRegistry, public IMessageRouter, public ISchedul
 
   // FIX C2: Use shared_ptr for safe lifetime management in async scenarios
   // Phase A2: Registry now uses integer IDs (interned from string IDs)
-  std::unordered_map<uint32_t, std::shared_ptr<agents::AgentCore>> agents_;
+  std::unordered_map<uint32_t, std::shared_ptr<IMessageSink>> agents_;
 
-  // FIX C5: Atomic scheduler pointer for thread-safe access without registry_mutex
+  // FIX C5: Atomic scheduler pointer for thread-safe access without
+  // registry_mutex
   std::atomic<concurrency::WorkStealingScheduler*> scheduler_{nullptr};
+
+  // Issue #206/#333: NATS publisher for transparent bridge forwarding
+  mutable std::mutex nats_publisher_mutex_;
+  std::function<void(std::string_view subject,
+                     std::span<const std::byte> payload)>
+      nats_publisher_;
 };
 
 }  // namespace core

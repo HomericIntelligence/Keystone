@@ -1,13 +1,14 @@
 #pragma once
 
+#include <concurrentqueue.h>
+
 #include <cassert>
 #include <coroutine>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <variant>
-
-#include <concurrentqueue.h>
 
 namespace keystone {
 namespace concurrency {
@@ -24,6 +25,7 @@ struct WorkItem {
   Type type;
   std::function<void()> func;
   std::coroutine_handle<> handle;
+  std::string correlation_id;  // FIX #284: Capture and propagate correlation ID
 
   static WorkItem makeFunction(std::function<void()> f) {
     WorkItem item;
@@ -55,90 +57,40 @@ struct WorkItem {
            (type == Type::Coroutine && handle != nullptr);
   }
 
- private:
-  // FIX P3-02: Private default constructor prevents accidental creation of invalid WorkItems
   WorkItem() : type(Type::Function), func(nullptr), handle(nullptr) {}
 };
 
 /**
- * @brief WorkStealingQueue - Lock-free queue for work-stealing scheduler
+ * @brief WorkStealingQueue - Lock-free queue for work-stealing scheduler.
  *
- * This queue is designed for work-stealing thread pools where:
- * - The owner thread pushes and pops work items from one end (LIFO for
- * locality)
- * - Other threads can steal work items from the other end (FIFO)
- *
- * Uses moodycamel::ConcurrentQueue for lock-free MPMC operations.
+ * Uses moodycamel::ConcurrentQueue for lock-free MPMC operations, which
+ * is the mandated backing store per the Keystone architecture (AGENTS.md).
  *
  * Thread Safety:
- * - push() and pop() are called by the owner thread
- * - steal() is called by other threads
+ * - push() callable from any thread (MPMC)
+ * - pop() and steal() callable from any thread (MPMC)
  * - All operations are lock-free and thread-safe
  *
- * Usage:
- *   WorkStealingQueue queue;
- *
- *   // Owner thread
- *   queue.push(WorkItem::makeFunction([]() { }));
- *   auto item = queue.pop();  // LIFO
- *
- *   // Thief thread
- *   auto stolen = queue.steal();  // FIFO
+ * Note: pop() and steal() have equivalent dequeue semantics with
+ * ConcurrentQueue (both FIFO). The distinction in naming reflects the
+ * work-stealing design intent: pop() is the owner's hot path, steal()
+ * is the thief's path.
  */
 class WorkStealingQueue {
  public:
-  /**
-   * @brief Construct a WorkStealingQueue
-   */
-  WorkStealingQueue();
-
-  /**
-   * @brief Destructor
-   */
+  explicit WorkStealingQueue(size_t initial_capacity = 1024);
   ~WorkStealingQueue() = default;
 
-  // Non-copyable, movable
   WorkStealingQueue(const WorkStealingQueue&) = delete;
   WorkStealingQueue& operator=(const WorkStealingQueue&) = delete;
 
-  WorkStealingQueue(WorkStealingQueue&&) noexcept = default;
-  WorkStealingQueue& operator=(WorkStealingQueue&&) noexcept = default;
+  WorkStealingQueue(WorkStealingQueue&&) = default;
+  WorkStealingQueue& operator=(WorkStealingQueue&&) = default;
 
-  /**
-   * @brief Push a work item onto the queue (owner thread)
-   *
-   * @param item Work item to push
-   */
   void push(WorkItem item);
-
-  /**
-   * @brief Pop a work item from the queue (owner thread, LIFO)
-   *
-   * @return Work item if available, std::nullopt otherwise
-   */
   std::optional<WorkItem> pop();
-
-  /**
-   * @brief Steal a work item from the queue (thief thread, FIFO)
-   *
-   * @return Work item if available, std::nullopt otherwise
-   */
   std::optional<WorkItem> steal();
-
-  /**
-   * @brief Get approximate size of the queue
-   *
-   * Note: This is an approximate count due to concurrent access
-   *
-   * @return Approximate number of items in queue
-   */
   size_t size_approx() const;
-
-  /**
-   * @brief Check if queue is (approximately) empty
-   *
-   * @return true if queue appears empty
-   */
   bool empty() const;
 
  private:

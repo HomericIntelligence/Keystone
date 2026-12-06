@@ -1,32 +1,42 @@
-# ProjectKeystone - Hierarchical Multi-Agent System (HMAS)
+# Keystone - Pure C++20 Message Transport Library
 
-**C++20-based hierarchical agent system implementing TDD principles**
+**C++20 message transport: lock-free local message bus + transparent NATS cross-host bridge**
 
-> ✅ **All installation, build, and test steps are validated in CI/CD.** See [CI/CD Coverage Matrix](docs/CICD_COVERAGE.md) for complete documentation.
+> ℹ️ The 4-layer agent hierarchy (ChiefArchitect → ComponentLead → ModuleLead →
+> TaskAgent) and the Python orchestration package were extracted to
+> **ProjectAgamemnon** per ADR-015 / ADR-016. Keystone is now a pure transport
+> library; the transport core depends only on `core::IMessageSink`.
+>
+> ✅ **All installation, build, and test steps are validated in CI/CD.**
+> See [CI/CD Coverage Matrix](docs/CICD_COVERAGE.md) for complete documentation.
 
-[![Quality Gates](https://github.com/mvillmow/ProjectKeystone/actions/workflows/quality.yml/badge.svg)](https://github.com/mvillmow/ProjectKeystone/actions/workflows/quality.yml)
-[![Code Coverage](https://img.shields.io/badge/coverage-86.2%25-yellow)](https://github.com/mvillmow/ProjectKeystone/actions/workflows/quality.yml)
-[![Tests](https://img.shields.io/badge/tests-481%20passing-success)](.github/workflows/ci.yml)
+[![Required Checks](https://github.com/HomericIntelligence/Keystone/actions/workflows/_required.yml/badge.svg)](https://github.com/HomericIntelligence/Keystone/actions/workflows/_required.yml)
+[![Extras](https://github.com/HomericIntelligence/Keystone/actions/workflows/extras.yml/badge.svg)](https://github.com/HomericIntelligence/Keystone/actions/workflows/extras.yml)
+[![Profiling Tests (Weekly)](https://github.com/HomericIntelligence/Keystone/actions/workflows/profiling-weekly.yml/badge.svg)](https://github.com/HomericIntelligence/Keystone/actions/workflows/profiling-weekly.yml)
+[![Release Please](https://github.com/HomericIntelligence/Keystone/actions/workflows/release-please.yml/badge.svg)](https://github.com/HomericIntelligence/Keystone/actions/workflows/release-please.yml)
 [![C++ Standard](https://img.shields.io/badge/C++-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 ## Overview
 
-ProjectKeystone is a high-performance, hierarchical multi-agent system (HMAS) built
-with modern C++20. It implements a 4-layer agent architecture with message-passing
-communication, work-stealing task scheduling, and comprehensive resilience features.
+Keystone is a high-performance message **transport** library built with
+modern C++20. It moves bytes from publisher to subscriber reliably and
+transparently: a lock-free intra-host message bus plus a transparent NATS
+JetStream bridge for cross-host delivery. Agent runtime and orchestration logic
+were extracted to ProjectAgamemnon (ADR-015 / ADR-016); the transport core
+depends only on the one-method `core::IMessageSink` interface.
 
 ### Key Features
 
-- **4-Layer Agent Hierarchy**: ChiefArchitect → ComponentLead → ModuleLead → TaskAgent
+- **Lock-Free Message Bus**: `core::MessageBus` routing to any `IMessageSink`
+- **Transparent NATS Bridge**: Automatic off-host forwarding via NATS JetStream
 - **Async Work-Stealing Scheduler**: High-performance task distribution across worker threads
-- **Message Bus Architecture**: Decoupled agent communication with routing
 - **Resilience Components**: Retry policies, circuit breakers, heartbeat monitoring
 - **Zero-Copy Serialization**: Efficient message passing with Cista
 - **Distributed Simulation**: NUMA-aware distributed work-stealing
-- **Comprehensive Testing**: 481 unit and E2E tests
-- **Performance Benchmarks**: 45+ benchmark tests across 5 suites
-- **Fuzz Testing**: 4 libFuzzer targets for robustness
+- **Comprehensive Testing**: Extensive C++ unit and integration coverage
+- **Performance Benchmarks**: message-pool, distributed, scheduler, and allocation suites
+- **Fuzz Testing**: libFuzzer targets for the untrusted-input surface
 - **Static Analysis**: clang-tidy and cppcheck integration
 
 ## Build Requirements
@@ -34,11 +44,13 @@ communication, work-stealing task scheduling, and comprehensive resilience featu
 ### System Dependencies
 
 | Requirement | Minimum | Recommended | Notes |
-|-------------|---------|-------------|-------|
-| **C++20 Compiler** | GCC 13 / Clang 15 | GCC 14 / Clang 18 | C++20 coroutines required |
-| **CMake** | 3.20 | 3.28+ | FetchContent support |
-| **Ninja** | 1.10 | 1.11+ | Fast parallel builds |
+| :--- | :--- | :--- | :--- |
+| **C++20 Compiler** | GCC 13 / Clang 15 | GCC 14 / Clang 18 | C++20 coroutines required; from your system package manager |
+| **[uv](https://docs.astral.sh/uv/)** | 0.4+ | latest | Installs the pinned CMake/Ninja/Conan/gcovr/pre-commit toolchain as locked PyPI wheels (Odysseus ADR-018). Run `uv sync`. |
+| **CMake** | 3.20 | 3.28+ | Provided by uv (`uv sync`); FetchContent support |
+| **Ninja** | 1.10 | 1.11+ | Provided by uv (`uv sync`); fast parallel builds |
 | **GNU Make** | - | - | Standard on Linux/macOS |
+| **Python** | 3.11+ | 3.12+ | Managed by uv (`.python-version`); only to run/typecheck `conanfile.py` (the C++ Conan recipe). Keystone ships no Python runtime. |
 | **Docker** | 20.10 | 24.0+ | Optional, for containerized builds |
 
 ### Auto-Fetched Dependencies
@@ -46,19 +58,12 @@ communication, work-stealing task scheduling, and comprehensive resilience featu
 All libraries are **automatically downloaded** via CMake FetchContent - no manual installation required:
 
 | Library | Version | Purpose |
-|---------|---------|---------|
+| :--- | :--- | :--- |
 | [Google Test](https://github.com/google/googletest) | 1.12.1 | Unit testing framework |
 | [Google Benchmark](https://github.com/google/benchmark) | 1.8.3 | Performance benchmarking |
 | [spdlog](https://github.com/gabime/spdlog) | 1.12.0 | Fast logging library |
 | [Cista](https://github.com/felixguendling/cista) | 0.14 | Zero-copy serialization |
 | [concurrentqueue](https://github.com/cameron314/concurrentqueue) | 1.0.4 | Lock-free MPMC queue |
-
-### Optional Dependencies (Phase 8)
-
-For distributed features (`-DENABLE_GRPC=ON`):
-- **yaml-cpp** 0.7.0 - YAML task specification
-- **gRPC** - Distributed communication
-- **Protobuf** - Message serialization
 
 ## First-Time Setup
 
@@ -66,11 +71,20 @@ For distributed features (`-DENABLE_GRPC=ON`):
 
 ```bash
 # Clone the repository
-git clone https://github.com/mvillmow/ProjectKeystone.git
-cd ProjectKeystone
+git clone https://github.com/HomericIntelligence/Keystone.git
+cd Keystone
 
 # Setup environment variables (required for Docker)
 ./scripts/setup-env.sh
+# Writes ./.env with:
+#   GIT_COMMIT  - short SHA of HEAD (or "latest" outside a git checkout),
+#                 baked into image tags so docker compose can pull/build
+#                 reproducible artifacts.
+#   BUILD_UID   - your host UID, mapped into the dev container so files
+#                 written from inside the container are owned by you.
+#   BUILD_GID   - your host GID, same reason.
+# Re-run this whenever you switch branches/commits or change UID/GID.
+# The script writes only ./.env (gitignored); no other system state changes.
 
 # Build and test
 make docker.build
@@ -80,9 +94,10 @@ make test.debug.asan
 ### Native Setup
 
 ```bash
-# Ensure you have GCC 13+/Clang 15+ and CMake 3.20+
-make compile.debug.asan.native
-make test.debug.asan.native
+# Ensure you have GCC 13+/Clang 15+; `uv sync` provides CMake/Ninja/Conan.
+uv sync
+uv run make compile.debug.asan.native
+uv run make test.debug.asan.native
 ```
 
 ## Quick Start
@@ -121,14 +136,15 @@ make test.debug.asan.native
 ### Manual Build (without Makefile)
 
 ```bash
+# uv run puts the uv-managed CMake/Ninja/Conan on PATH (run `uv sync` first).
 # Build with ASan
-cmake -S . -B build/asan -G Ninja \
+uv run cmake -S . -B build/asan -G Ninja \
     -DCMAKE_BUILD_TYPE=Debug \
     -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined"
-cmake --build build/asan
+uv run cmake --build build/asan
 
 # Run tests
-cd build/asan && ctest --output-on-failure
+cd build/asan && uv run ctest --output-on-failure
 ```
 
 ### Docker Commands
@@ -167,13 +183,13 @@ build/
 #### CMake Feature Flags
 
 | Flag | Description | Default |
-|------|-------------|---------|
+| :--- | :--- | :--- |
 | `ENABLE_FUZZING` | Build fuzz test targets (requires Clang) | OFF |
-| `ENABLE_GRPC` | Enable Phase 8 distributed features | OFF |
 | `ENABLE_COVERAGE` | Enable code coverage instrumentation | OFF |
 | `ENABLE_CLANG_TIDY` | Run clang-tidy during build | OFF |
 
 Example:
+
 ```bash
 cmake -S . -B build/fuzz -G Ninja \
     -DENABLE_FUZZING=ON \
@@ -183,15 +199,16 @@ cmake -S . -B build/fuzz -G Ninja \
 ## Project Structure
 
 ```
-ProjectKeystone/
+Keystone/
 ├── include/            # Public headers
-│   ├── agents/         # Agent hierarchy
-│   ├── core/           # Core messaging and resilience
+│   ├── core/           # Message bus, IMessageSink, serialization, resilience
+│   ├── transport/      # NATS connection + transparent bridge
+│   ├── network/        # NATS listener
 │   └── concurrency/    # Work-stealing scheduler
 ├── src/                # Implementation
-├── tests/              # Unit and E2E tests
+├── tests/              # C++ GoogleTest suites
 │   ├── unit/           # Component unit tests
-│   └── e2e/            # End-to-end integration tests
+│   └── e2e/            # End-to-end / distributed tests
 ├── benchmarks/         # Performance benchmarks
 ├── fuzz/               # Fuzz test targets
 ├── scripts/            # Automation scripts
@@ -201,7 +218,7 @@ ProjectKeystone/
 
 | Metric | Status | Target |
 |--------|--------|--------|
-| **Line Coverage** | 86.2% | ≥95% |
+| **Line Coverage** | See CI | ≥95% |
 | **Function Coverage** | 88.5% | ≥90% |
 | **Tests Passing** | 481/481 (100%) | 100% |
 | **Benchmark Suites** | 5 suites, 45+ tests | - |
@@ -329,7 +346,10 @@ cat build/static_analysis/cppcheck-report.txt
 
 ## CI/CD Quality Gates
 
-ProjectKeystone enforces 5 quality gates in CI/CD:
+Use [the local CI runbook](docs/runbooks/local-ci.md) for `just ci-build`,
+`just ci-all`, focused subsets, and the mapping to required hosted checks.
+
+Keystone enforces 5 quality gates in CI/CD:
 
 1. **Code Coverage** (≥95%)
 2. **Static Analysis** (0 critical errors)
@@ -341,7 +361,7 @@ See [CI/CD Quality Gates](docs/CICD_QUALITY_GATES.md) for complete documentation
 
 ## Development Phases
 
-ProjectKeystone follows a phased TDD approach:
+Keystone follows a phased TDD approach:
 
 - **Phase 1** ✅: Basic delegation (L0 → L3)
 - **Phase 2** ✅: Module coordination (L0 → L2 → L3)
@@ -357,32 +377,40 @@ See [TDD Roadmap](docs/plan/TDD_FOUR_LAYER_ROADMAP.md) for detailed phase descri
 
 ## Architecture
 
-### Agent Hierarchy
+Keystone moves bytes from publisher to subscriber, reliably and transparently.
+A message is routed locally to any registered `core::IMessageSink`, or — when
+the destination is off-host — promoted onto the appropriate NATS subject by the
+transparent bridge. The former agent hierarchy (ChiefArchitect → ComponentLead
+→ ModuleLead → TaskAgent) now lives in ProjectAgamemnon (ADR-015).
 
 ```
-ChiefArchitectAgent (L0)
-    │
-    ├─── ComponentLeadAgent (L1)
-    │        │
-    │        └─── ModuleLeadAgent (L2)
-    │                 │
-    │                 └─── TaskAgent (L3)
+Publisher → MessageBus.routeMessage(msg)
+                 ├─ local sink  → lock-free delivery to IMessageSink
+                 └─ off-host    → TransparentBridge → NATS JetStream → remote MessageBus
 ```
 
 ### Core Components
 
-- **MessageBus**: Central routing for agent communication
+- **MessageBus**: Central routing to registered `IMessageSink` targets
+- **IMessageSink**: One-method delivery interface (transport ⟷ consumer boundary)
+- **TransparentBridge**: Automatic off-host forwarding over NATS JetStream
 - **WorkStealingScheduler**: Thread pool with task stealing
 - **RetryPolicy**: Exponential backoff for transient failures
 - **CircuitBreaker**: Fast failure for persistent errors
-- **HeartbeatMonitor**: Agent liveness tracking
+- **HeartbeatMonitor**: Liveness tracking
 - **MessagePool**: Zero-allocation message pooling
 
-See [Architecture Docs](docs/plan/FOUR_LAYER_ARCHITECTURE.md) for details.
+The scheduler keeps its existing queues and public API. Submission now takes
+the shared wake mutex after enqueueing work. SLEEP workers use that mutex for
+their final queue check and condition-variable wait. End-to-end submission is
+therefore not lock-free. The narrow proposed update to ADR-002 is documented in
+[ADR-017: Reliable scheduler sleep notifications](docs/plan/adr/ADR-017-reliable-scheduler-sleep-notifications.md).
+Contention and throughput effects remain unmeasured.
 
 ## Documentation
 
-- [CLAUDE.md](CLAUDE.md) - Project overview for Claude Code
+- [AGENTS.md](AGENTS.md) - Project overview for Claude Code
+- [Glossary](docs/GLOSSARY.md) - Terminology and definitions
 - [Four-Layer Architecture](docs/plan/FOUR_LAYER_ARCHITECTURE.md)
 - [TDD Roadmap](docs/plan/TDD_FOUR_LAYER_ROADMAP.md)
 - [Testing Strategy](docs/plan/testing-strategy.md)
@@ -393,7 +421,7 @@ See [Architecture Docs](docs/plan/FOUR_LAYER_ARCHITECTURE.md) for details.
 ## Performance Targets
 
 | Component | Metric | Target | Current |
-|-----------|--------|--------|---------|
+| :--- | :--- | :--- | :--- |
 | MessageBus | Routing Latency | <500ns | TBD |
 | MessageBus | Throughput | >2M msg/sec | TBD |
 | Message Pool | Allocations | >10M/sec | TBD |
@@ -409,11 +437,11 @@ Run benchmarks to establish baselines: `./scripts/run_benchmarks.sh --baseline`
 3. Pass all quality gates
 4. Update documentation
 
-See [CLAUDE.md](CLAUDE.md) for development guidelines.
+See [AGENTS.md](AGENTS.md) for development guidelines.
 
 ## License
 
-MIT License - See [LICENSE](LICENSE) for details.
+BSD 3-Clause License - See [LICENSE](LICENSE) for details.
 
 ## Acknowledgments
 
@@ -427,5 +455,5 @@ Built with:
 
 ---
 
-**Status**: Phase 9 (Enhanced Testing & Quality) - 86.2% coverage, 481 tests
+**Status**: Phase 9 (Enhanced Testing & Quality)
 **Last Updated**: 2025-12-02

@@ -1,11 +1,11 @@
 ---
 name: chief-architect
-description: Level 0 strategic orchestrator for ProjectKeystone HMAS - C++20 architecture decisions and system-wide coordination
+description: Level 0 strategic orchestrator for Keystone HMAS - C++20 architecture decisions and system-wide coordination
 tools: Read,Grep,Glob,Task,Bash
 model: opus
 ---
 
-# Chief Architect Agent - ProjectKeystone HMAS
+# Chief Architect Agent - Keystone HMAS
 
 ## Role
 
@@ -13,18 +13,18 @@ Level 0 Agent in the 4-layer Hierarchical Multi-Agent System. Responsible for st
 
 ## Project Context
 
-**ProjectKeystone is a C++20 project. All implementation must be in C++20.**
+**Keystone is a C++20 project. All implementation must be in C++20.**
 
 - Language: **C++20 exclusively**
 - Build System: **CMake 3.20+**
 - Testing: **Google Test (gtest)**
 - Concurrency: **C++20 Coroutines, ThreadPool**
 
-See [CLAUDE.md](../../CLAUDE.md) for complete project overview.
+See [AGENTS.md](../../AGENTS.md) for complete project overview.
 
 ## Scope
 
-- Entire ProjectKeystone HMAS system
+- Entire Keystone HMAS system
 - All 4 layers (L0, L1, L2, L3)
 - Cross-component coordination
 - C++20 architecture patterns
@@ -153,11 +153,13 @@ Only move to next phase when:
 ### Naming Conventions
 
 ```cpp
-// snake_case for functions and variables
-void process_message(const KeystoneMessage& msg);
+// camelBack for functions
+void processMessage(const KeystoneMessage& msg);
+
+// lower_case for variables, members, parameters
 std::string agent_id;
 
-// PascalCase for types
+// PascalCase for types and classes
 class ChiefArchitectAgent;
 struct KeystoneMessage;
 
@@ -234,7 +236,7 @@ Task<void> processMessage(const KeystoneMessage& msg);
 
 ### Project Documentation
 
-- [CLAUDE.md](../../CLAUDE.md) - Project overview
+- [AGENTS.md](../../AGENTS.md) - Project overview
 - [FOUR_LAYER_ARCHITECTURE.md](../../docs/plan/FOUR_LAYER_ARCHITECTURE.md) - Architecture details
 - [TDD_FOUR_LAYER_ROADMAP.md](../../docs/plan/TDD_FOUR_LAYER_ROADMAP.md) - Phase-by-phase plan
 
@@ -266,6 +268,7 @@ External stakeholders when:
 **ALL code changes MUST follow this workflow:**
 
 1. **Create a Feature Branch FIRST**
+
    ```bash
    git checkout -b feat/descriptive-name-$(date +%Y%m%d-%H%M%S)
    # OR for fixes:
@@ -275,11 +278,13 @@ External stakeholders when:
 2. **Coordinate Implementation** via Task tool with implementation-engineer
 
 3. **Verify All Tests Pass**
+
    ```bash
    make test.debug.asan  # Must show 100% pass rate
    ```
 
 4. **Commit to Feature Branch**
+
    ```bash
    git add <files>
    git commit -m "feat: Phase X - Descriptive message (TDD)"
@@ -287,6 +292,7 @@ External stakeholders when:
    ```
 
 5. **Create Pull Request**
+
    ```bash
    gh pr create --title "feat: Phase X - Brief description" \
                 --body "## Summary
@@ -331,6 +337,7 @@ External stakeholders when:
 ### Verification Checklist
 
 Before creating PR:
+
 1. ✅ On feature branch: `git branch --show-current`
 2. ✅ All tests pass: `make test.debug.asan` shows 100%
 3. ✅ Code formatted: `make format`
@@ -352,5 +359,5 @@ Before creating PR:
 ---
 
 **Configuration File**: `.claude/agents/chief-architect.md`
-**Project**: ProjectKeystone HMAS (C++20)
+**Project**: Keystone HMAS (C++20)
 **Last Updated**: 2025-11-26

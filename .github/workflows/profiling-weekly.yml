@@ -23,10 +23,21 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install build dependencies
+        uses: ./.github/actions/install-build-deps
+
+      - name: Cache Conan packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.conan2
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: |
+            conan-${{ runner.os }}-
 
       - name: Cache FetchContent downloads
-        uses: actions/cache@v5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: build/profiling/_deps
           key: fetchcontent-profiling-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
@@ -34,32 +45,25 @@ jobs:
             fetchcontent-profiling-${{ runner.os }}-
 
       - name: Set up sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba  # v0.0.11
 
       - name: Configure sccache
         run: echo "SCCACHE_GHA_ENABLED=true" >> $GITHUB_ENV
 
-      - name: Install dependencies
+      - name: Install Conan dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            cmake \
-            ninja-build \
-            clang-18 \
-            clang++-18 \
-            libc++-18-dev \
-            libc++abi-18-dev
-          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
-          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100
-          sudo update-alternatives --install /usr/bin/cc cc /usr/bin/clang-18 100
-          sudo update-alternatives --install /usr/bin/c++ c++ /usr/bin/clang++-18 100
+          conan install . \
+            --output-folder=build/conan-deps \
+            --build=missing \
+            -s build_type=Release \
+            -s compiler.cppstd=20
 
       - name: Build with profiling enabled
         run: |
           mkdir -p build/profiling
           cd build/profiling
           cmake -S ../.. -DCMAKE_BUILD_TYPE=Release -DENABLE_PROFILING=ON -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/build/conan-deps/conan_toolchain.cmake \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
           ninja profiling_tests
@@ -67,11 +71,11 @@ jobs:
       - name: Run profiling tests
         run: |
           cd build/profiling
-          ./profiling_tests --gtest_output=xml:profiling_test_results.xml
+          ./bin/profiling_tests --gtest_output=xml:profiling_test_results.xml
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: profiling-test-results
           path: build/profiling/profiling_test_results.xml

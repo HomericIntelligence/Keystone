@@ -8,17 +8,19 @@
  * - Measure message throughput
  * - Determine if optimization is worth effort
  *
- * This benchmark isolates string allocation overhead in KeystoneMessage creation.
+ * This benchmark isolates string allocation overhead in KeystoneMessage
+ * creation.
  */
 
-#include "core/message.hpp"
+#include <benchmark/benchmark.h>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_set>
 #include <vector>
 
-#include <benchmark/benchmark.h>
+#include "core/message.hpp"
 
 using namespace keystone::core;
 
@@ -26,31 +28,37 @@ using namespace keystone::core;
  * Baseline: Message creation with string allocations
  * Allocates 4+ strings: msg_id (UUID), sender_id, receiver_id, command
  */
-static void BM_MessageCreation_Baseline(benchmark::State& state) {
+void BM_MessageCreation_Baseline(benchmark::State& state) {
   for (auto _ : state) {
-    auto msg = KeystoneMessage::create("sender-agent-001", "receiver-agent-002", "EXECUTE");
+    (void)_;
+    (void)_;
+    auto msg = KeystoneMessage::create("sender-agent-001", "receiver-agent-002",
+                                       "EXECUTE");
     benchmark::DoNotOptimize(msg);
   }
   state.SetItemsProcessed(state.iterations());
-  state.counters["msgs/sec"] = benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
+  state.counters["msgs/sec"] =
+      benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_MessageCreation_Baseline);
 
 /**
  * Measure string allocation overhead by varying sender/receiver ID lengths
  */
-static void BM_MessageCreation_VariableIDLength(benchmark::State& state) {
-  int id_length = state.range(0);
+void BM_MessageCreation_VariableIDLength(benchmark::State& state) {
+  int32_t id_length = static_cast<int32_t>(state.range(0));
   std::string sender(id_length, 'a');
   std::string receiver(id_length, 'b');
 
   for (auto _ : state) {
+    (void)_;
     auto msg = KeystoneMessage::create(sender, receiver, "EXECUTE");
     benchmark::DoNotOptimize(msg);
   }
   state.SetItemsProcessed(state.iterations());
   state.counters["id_length"] = id_length;
-  state.counters["msgs/sec"] = benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
+  state.counters["msgs/sec"] =
+      benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_MessageCreation_VariableIDLength)
     ->Arg(8)     // Short IDs
@@ -61,17 +69,20 @@ BENCHMARK(BM_MessageCreation_VariableIDLength)
 /**
  * Measure allocation overhead with payload strings
  */
-static void BM_MessageCreation_WithPayload(benchmark::State& state) {
-  int payload_size = state.range(0);
+void BM_MessageCreation_WithPayload(benchmark::State& state) {
+  int32_t payload_size = static_cast<int32_t>(state.range(0));
   std::string payload_data(payload_size, 'x');
 
   for (auto _ : state) {
-    auto msg = KeystoneMessage::create("sender", "receiver", "EXECUTE", payload_data);
+    (void)_;
+    auto msg =
+        KeystoneMessage::create("sender", "receiver", "EXECUTE", payload_data);
     benchmark::DoNotOptimize(msg);
   }
   state.SetItemsProcessed(state.iterations());
   state.counters["payload_bytes"] = payload_size;
-  state.counters["msgs/sec"] = benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
+  state.counters["msgs/sec"] =
+      benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_MessageCreation_WithPayload)
     ->Arg(0)      // No payload
@@ -84,15 +95,17 @@ BENCHMARK(BM_MessageCreation_WithPayload)
  * High-frequency message creation (simulates 10K msgs/sec load)
  * This measures allocation rate under realistic load
  */
-static void BM_HighFrequency_MessageCreation(benchmark::State& state) {
-  const int burst_size = state.range(0);
+void BM_HighFrequency_MessageCreation(benchmark::State& state) {
+  const int32_t burst_size = static_cast<int32_t>(state.range(0));
 
   for (auto _ : state) {
+    (void)_;
     std::vector<KeystoneMessage> messages;
-    messages.reserve(burst_size);
+    messages.reserve(static_cast<size_t>(burst_size));
 
-    for (int i = 0; i < burst_size; ++i) {
-      messages.push_back(KeystoneMessage::create("sender-agent", "receiver-agent", "EXECUTE"));
+    for (int32_t i = 0; i < burst_size; ++i) {
+      messages.push_back(
+          KeystoneMessage::create("sender-agent", "receiver-agent", "EXECUTE"));
     }
 
     benchmark::DoNotOptimize(messages);
@@ -101,8 +114,8 @@ static void BM_HighFrequency_MessageCreation(benchmark::State& state) {
 
   state.SetItemsProcessed(state.iterations() * burst_size);
   state.counters["burst_size"] = burst_size;
-  state.counters["msgs/sec"] = benchmark::Counter(state.iterations() * burst_size,
-                                                  benchmark::Counter::kIsRate);
+  state.counters["msgs/sec"] = benchmark::Counter(
+      state.iterations() * burst_size, benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_HighFrequency_MessageCreation)
     ->Arg(100)     // 100 msgs/burst
@@ -112,27 +125,29 @@ BENCHMARK(BM_HighFrequency_MessageCreation)
 /**
  * Measure string copy overhead when passing messages
  */
-static void BM_MessageCopy_Overhead(benchmark::State& state) {
+void BM_MessageCopy_Overhead(benchmark::State& state) {
   auto original = KeystoneMessage::create("sender", "receiver", "EXECUTE");
   original.payload = "test payload data";
 
   for (auto _ : state) {
+    (void)_;
     // Copy constructor - copies all strings
     KeystoneMessage copy = original;
     benchmark::DoNotOptimize(copy);
   }
 
   state.SetItemsProcessed(state.iterations());
-  state.counters["copies/sec"] = benchmark::Counter(state.iterations(),
-                                                    benchmark::Counter::kIsRate);
+  state.counters["copies/sec"] =
+      benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_MessageCopy_Overhead);
 
 /**
  * Measure string move overhead (should be cheaper than copy)
  */
-static void BM_MessageMove_Overhead(benchmark::State& state) {
+void BM_MessageMove_Overhead(benchmark::State& state) {
   for (auto _ : state) {
+    (void)_;
     auto msg = KeystoneMessage::create("sender", "receiver", "EXECUTE");
     msg.payload = "test payload data";
 
@@ -142,7 +157,8 @@ static void BM_MessageMove_Overhead(benchmark::State& state) {
   }
 
   state.SetItemsProcessed(state.iterations());
-  state.counters["moves/sec"] = benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
+  state.counters["moves/sec"] =
+      benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_MessageMove_Overhead);
 
@@ -150,7 +166,7 @@ BENCHMARK(BM_MessageMove_Overhead);
  * Measure allocation overhead of string interning simulation
  * (Potential optimization from issue #22)
  */
-static void BM_StringInterning_Simulation(benchmark::State& state) {
+void BM_StringInterning_Simulation(benchmark::State& state) {
   // Simulate string pool (unordered_set keeps single copy)
   static std::unordered_set<std::string> pool;
   pool.insert("sender-agent");
@@ -158,6 +174,7 @@ static void BM_StringInterning_Simulation(benchmark::State& state) {
   pool.insert("EXECUTE");
 
   for (auto _ : state) {
+    (void)_;
     // Find interned strings (no allocation if exists)
     auto sender_it = pool.find("sender-agent");
     auto receiver_it = pool.find("receiver-agent");
@@ -168,7 +185,8 @@ static void BM_StringInterning_Simulation(benchmark::State& state) {
     std::string receiver = *receiver_it;
     std::string command = *command_it;
 
-    // Store pointers in variables to avoid deprecated const-ref DoNotOptimize overload
+    // Store pointers in variables to avoid deprecated const-ref DoNotOptimize
+    // overload
     auto sender_ptr = sender.data();
     auto receiver_ptr = receiver.data();
     auto command_ptr = command.data();
@@ -178,20 +196,21 @@ static void BM_StringInterning_Simulation(benchmark::State& state) {
   }
 
   state.SetItemsProcessed(state.iterations());
-  state.counters["lookups/sec"] = benchmark::Counter(state.iterations(),
-                                                     benchmark::Counter::kIsRate);
+  state.counters["lookups/sec"] =
+      benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_StringInterning_Simulation);
 
 /**
  * Measure overhead of integer agent IDs (potential optimization)
  */
-static void BM_IntegerIDs_Simulation(benchmark::State& state) {
+void BM_IntegerIDs_Simulation(benchmark::State& state) {
   using AgentId = uint64_t;
   AgentId sender = 1001;
   AgentId receiver = 2002;
 
   for (auto _ : state) {
+    (void)_;
     // Integer operations - no allocation
     AgentId s = sender;
     AgentId r = receiver;
@@ -200,41 +219,50 @@ static void BM_IntegerIDs_Simulation(benchmark::State& state) {
   }
 
   state.SetItemsProcessed(state.iterations());
-  state.counters["ops/sec"] = benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
+  state.counters["ops/sec"] =
+      benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
 }
 BENCHMARK(BM_IntegerIDs_Simulation);
 
 /**
  * Concurrent message creation (multi-threaded allocation pressure)
  */
-static void BM_Concurrent_MessageCreation(benchmark::State& state) {
+void BM_Concurrent_MessageCreation(benchmark::State& state) {
   for (auto _ : state) {
-    auto msg = KeystoneMessage::create("sender-" + std::to_string(state.thread_index()),
-                                       "receiver-" + std::to_string(state.thread_index()),
-                                       "EXECUTE");
+    (void)_;
+    auto msg = KeystoneMessage::create(
+        "sender-" + std::to_string(state.thread_index()),
+        "receiver-" + std::to_string(state.thread_index()), "EXECUTE");
     benchmark::DoNotOptimize(msg);
   }
 
   state.SetItemsProcessed(state.iterations());
-  state.counters["msgs/sec"] = benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
+  state.counters["msgs/sec"] =
+      benchmark::Counter(state.iterations(), benchmark::Counter::kIsRate);
 }
-BENCHMARK(BM_Concurrent_MessageCreation)->Threads(1)->Threads(2)->Threads(4)->Threads(8);
+BENCHMARK(BM_Concurrent_MessageCreation)
+    ->Threads(1)
+    ->Threads(2)
+    ->Threads(4)
+    ->Threads(8);
 
 /**
  * Memory pressure test: Create and hold many messages
  */
-static void BM_Memory_Pressure(benchmark::State& state) {
-  const int message_count = state.range(0);
+void BM_Memory_Pressure(benchmark::State& state) {
+  const int32_t message_count = static_cast<int32_t>(state.range(0));
 
   for (auto _ : state) {
+    (void)_;
+    (void)_;
     std::vector<KeystoneMessage> messages;
-    messages.reserve(message_count);
+    messages.reserve(static_cast<size_t>(message_count));
 
     // Allocate many messages
-    for (int i = 0; i < message_count; ++i) {
-      messages.push_back(KeystoneMessage::create("sender-" + std::to_string(i),
-                                                 "receiver-" + std::to_string(i),
-                                                 "EXECUTE"));
+    for (int32_t i = 0; i < message_count; ++i) {
+      messages.push_back(
+          KeystoneMessage::create("sender-" + std::to_string(i),
+                                  "receiver-" + std::to_string(i), "EXECUTE"));
     }
 
     benchmark::DoNotOptimize(messages);
