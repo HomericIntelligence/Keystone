@@ -96,7 +96,9 @@ run_step() {
 
 run_in_container() {
     local cmd="$1"
-    local engine_arguments=(run --rm)
+    # `--interactive` keeps stdin attached: Debug conan builds compile
+    # libcurl from source and its autotools configure needs a usable stdin.
+    local engine_arguments=(run --rm --interactive)
     local git_flags=()
     if [ "${CONTAINER_ENGINE##*/}" != docker ]; then
         engine_arguments+=("--userns=keep-id:uid=1000,gid=1000")
