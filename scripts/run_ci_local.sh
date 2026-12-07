@@ -120,6 +120,7 @@ run_in_container() {
     "${CONTAINER_ENGINE}" "${engine_arguments[@]}" "${git_flags[@]}" \
         -v "${PROJECT_ROOT}:/workspace:Z" -w /workspace \
         -e CMAKE_BUILD_PARALLEL_LEVEL=2 \
+        -e PRE_COMMIT_HOME=/tmp/pre-commit \
         "${IMAGE}" bash -lc "set -euo pipefail; $cmd"
 }
 
