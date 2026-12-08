@@ -96,9 +96,7 @@ run_step() {
 
 run_in_container() {
     local cmd="$1"
-    # `--interactive` keeps stdin attached: Debug conan builds compile
-    # libcurl from source and its autotools configure needs a usable stdin.
-    local engine_arguments=(run --rm --interactive)
+    local engine_arguments=(run --rm)
     local git_flags=()
     if [ "${CONTAINER_ENGINE##*/}" != docker ]; then
         engine_arguments+=("--userns=keep-id:uid=1000,gid=1000")
@@ -132,7 +130,27 @@ run_lint() {
     # Lint — Keystone is a pure C++20 library (ADR-015/016): the only Python is
     # conanfile.py + scripts/, so mypy targets those (main's CI dropped ruff)
     # and pre-commit covers clang-format/yamllint/trailing-whitespace.
-    run_in_container 'uv run --locked mypy conanfile.py scripts/check-release.py && uv run --locked ruff check scripts/check-release.py && uv run --locked ruff format --check scripts/check-release.py && shellcheck scripts/run_ci_local.sh scripts/test-ci-local.sh scripts/check-ci-policy.sh scripts/check-symlinks.sh scripts/check-merge-queue-readiness.sh scripts/test-merge-queue-readiness.sh ci/install-tool.sh ci/test-install-tool.sh && uv run --locked pre-commit run --all-files --show-diff-on-failure && just check-extraction && just test-ci-local && just fleet-tidy'
+    # pre-commit installs node-based hooks with `npm install git+file://...`,
+    # which shells out to `git clone`. GIT_DIR/GIT_WORK_TREE are exported by
+    # run_in_container for submodule checkouts and make `git clone` refuse to
+    # run, so neutralise them for clone-style subcommands only.
+    # The prelude is single-quoted on purpose: it is a script for the container
+    # shell, so its $1/$@ must not expand here.
+    # shellcheck disable=SC2016
+    run_in_container 'mkdir -p /tmp/gitwrap
+    real_git=$(command -v git)
+    cat > /tmp/gitwrap/git <<WRAP
+#!/bin/sh
+for a in "\$@"; do
+  case "\$a" in
+    clone|init|fetch|pull|remote|submodule) exec env -u GIT_DIR -u GIT_WORK_TREE "$real_git" "\$@" ;;
+  esac
+done
+exec "$real_git" "\$@"
+WRAP
+    chmod +x /tmp/gitwrap/git
+    export PATH="/tmp/gitwrap:$PATH"
+    uv run --locked mypy conanfile.py scripts/check-release.py && uv run --locked ruff check scripts/check-release.py && uv run --locked ruff format --check scripts/check-release.py && shellcheck scripts/run_ci_local.sh scripts/test-ci-local.sh scripts/check-ci-policy.sh scripts/check-symlinks.sh scripts/check-merge-queue-readiness.sh scripts/test-merge-queue-readiness.sh ci/install-tool.sh ci/test-install-tool.sh && uv run --locked pre-commit run --all-files --show-diff-on-failure && just check-extraction && just test-ci-local && just fleet-tidy'
 }
 
 run_markdownlint() {
