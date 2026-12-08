@@ -2,6 +2,11 @@
 # Exercise the real CI launcher with controlled engine/tools and the Markdown CLI.
 set -euo pipefail
 
+# Every fixture is an independent repository. Inside the CI container
+# run_ci_local.sh exports GIT_DIR/GIT_WORK_TREE for the submodule checkout;
+# inherited here they point fixture git commands at the real repository.
+unset GIT_DIR GIT_WORK_TREE
+
 SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REAL_JUST="$(command -v just)"
 REAL_MARKDOWNLINT="$(command -v markdownlint-cli2)"
@@ -132,7 +137,12 @@ TOOL
 
 launch() {
     local subset="$1"
-    if (cd "$FIXTURE/repo" && PATH="$FIXTURE/bin:$PATH" CONTAINER_ENGINE="$FIXTURE/bin/engine" \
+    # Each fixture is its own repository. When this harness runs inside the CI
+    # container, run_ci_local.sh exports GIT_DIR/GIT_WORK_TREE for the submodule
+    # checkout; inherited here they would make git resolve the real repository
+    # instead of the fixture.
+    if (cd "$FIXTURE/repo" && unset GIT_DIR GIT_WORK_TREE &&
+        PATH="$FIXTURE/bin:$PATH" CONTAINER_ENGINE="$FIXTURE/bin/engine" \
         bash scripts/run_ci_local.sh "$subset") > "$FIXTURE/output" 2>&1; then
         RESULT=0
     else

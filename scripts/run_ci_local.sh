@@ -138,17 +138,24 @@ run_lint() {
     # shell, so its $1/$@ must not expand here.
     # shellcheck disable=SC2016
     run_in_container 'mkdir -p /tmp/gitwrap
-    real_git=$(command -v git)
+    # Resolve git absolutely and build the wrapper only once: the nested `all`
+    # subset re-enters this function with /tmp/gitwrap already on PATH, and a
+    # wrapper pointing at itself recurses forever.
+    real_git=/usr/bin/git
+    [ -x "$real_git" ] || real_git=$(PATH=/usr/local/bin:/usr/bin:/bin command -v git)
+    if [ ! -x /tmp/gitwrap/git ]; then
     cat > /tmp/gitwrap/git <<WRAP
 #!/bin/sh
-for a in "\$@"; do
-  case "\$a" in
-    clone|init|fetch|pull|remote|submodule) exec env -u GIT_DIR -u GIT_WORK_TREE "$real_git" "\$@" ;;
-  esac
-done
-exec "$real_git" "\$@"
+# GIT_DIR/GIT_WORK_TREE describe the checkout at /workspace. Apply them only
+# when git runs there; anything else (npm installs, FetchContent clones into
+# build/) is a different repository and must not inherit them.
+if [ "\$PWD" = /workspace ]; then
+  exec "$real_git" "\$@"
+fi
+exec env -u GIT_DIR -u GIT_WORK_TREE "$real_git" "\$@"
 WRAP
     chmod +x /tmp/gitwrap/git
+    fi
     export PATH="/tmp/gitwrap:$PATH"
     uv run --locked mypy conanfile.py scripts/check-release.py && uv run --locked ruff check scripts/check-release.py && uv run --locked ruff format --check scripts/check-release.py && shellcheck scripts/run_ci_local.sh scripts/test-ci-local.sh scripts/check-ci-policy.sh scripts/check-symlinks.sh scripts/check-merge-queue-readiness.sh scripts/test-merge-queue-readiness.sh ci/install-tool.sh ci/test-install-tool.sh && uv run --locked pre-commit run --all-files --show-diff-on-failure && just check-extraction && just test-ci-local && just fleet-tidy'
 }
