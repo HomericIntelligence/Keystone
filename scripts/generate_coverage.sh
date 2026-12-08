@@ -183,9 +183,12 @@ if [[ "$HTML_ONLY" == "false" ]]; then
 fi
 
 # Generate HTML report
+# category: newer toolchains emit line category UNK entries that genhtml rejects by
+# default. Only genhtml knows the category error; lcov/geninfo reject it as an unknown
+# --ignore-errors argument (lcov 2.0), so capture/remove/summary must not list it.
 echo -e "${YELLOW}Generating HTML report...${NC}"
 genhtml "$COVERAGE_FILTERED" --output-directory "$HTML_OUTPUT_DIR" \
-    --ignore-errors inconsistent,format
+    --ignore-errors inconsistent,format,category
 
 if [[ $? -ne 0 ]]; then
     echo -e "${RED}Failed to generate HTML report${NC}"
