@@ -26,7 +26,7 @@ FROM ghcr.io/astral-sh/uv:0.12.8@sha256:d1cbaeadc234fe19c0d93daabcf5e98738cd93c6
 # noble versions; Ubuntu has published no patched release for any of them yet,
 # so they cannot be cleared by a rebuild or package bump and remain honestly
 # reported until upstream ships fixes.
-FROM ubuntu:24.04@sha256:1e0a86e57d247923571b75e0aaf48a1449cf8c543d51fb3e07a4a7d7bfa79316 AS builder
+FROM ubuntu:25.10@sha256:7cc5e35f6567ee8c66d2abb4aab0fd866669e6207c237c3a8f0947a5c7f17092 AS builder
 
 # Build arguments for user permissions (host UID/GID compatibility)
 ARG BUILD_UID=1000
@@ -86,8 +86,13 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 # `make deps` in the lint/coverage jobs with "conan: executable file not found"
 # (exit 127). UV_PYTHON_INSTALL_DIR keeps uv's downloaded CPython out of
 # /root/.local (mode 0700) so the non-root compose `user:` can reach it.
+# UV_PYTHON_PREFERENCE=only-managed forces uv to install its own CPython under
+# UV_PYTHON_INSTALL_DIR even when the base image already ships a matching
+# system interpreter (ubuntu 25.10 ships python3.13), keeping /opt/uv-python
+# present for the chmod below and the build deterministic across bases.
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+    UV_PYTHON_PREFERENCE=only-managed \
     PATH="/opt/venv/bin:$PATH"
 
 # Create workspace directory with proper permissions
@@ -138,7 +143,7 @@ RUN cmake -S . -B build/release -G Ninja \
     && cmake --build build/release
 
 # Stage 2: Test runner (runs the built test suites)
-FROM ubuntu:24.04@sha256:1e0a86e57d247923571b75e0aaf48a1449cf8c543d51fb3e07a4a7d7bfa79316 AS test
+FROM ubuntu:25.10@sha256:7cc5e35f6567ee8c66d2abb4aab0fd866669e6207c237c3a8f0947a5c7f17092 AS test
 
 # Install only runtime dependencies
 RUN apt-get update && apt-get upgrade -y && apt-get install -y \
@@ -164,7 +169,7 @@ CMD ["sh", "-c", "transport_unit_tests && bridge_unit_tests && concurrency_unit_
 # Stage 3: Production environment (Kubernetes deployment)
 # Ships the Keystone daemon service binary — NOT test executables.
 # See issue #513: the previous version incorrectly packaged test binaries here.
-FROM ubuntu:24.04@sha256:1e0a86e57d247923571b75e0aaf48a1449cf8c543d51fb3e07a4a7d7bfa79316 AS production
+FROM ubuntu:25.10@sha256:7cc5e35f6567ee8c66d2abb4aab0fd866669e6207c237c3a8f0947a5c7f17092 AS production
 
 # Install runtime dependencies. wget is used for the healthcheck so that
 # Python3 (a dev tool) is not required in the production image.
