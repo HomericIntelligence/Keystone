@@ -21,6 +21,13 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ### Changed
 
+- Bound cold-cache CI builds (#669): `build`/`coverage` required jobs move
+  from 30m to an evidence-based 45m (warm phases measure ~13m; cold cache adds
+  image build, full conan dependency builds, and FetchContent downloads —
+  the old bound cancelled mid-bootstrap), under a hard 60m cap; the shared
+  conan cache key now hashes `conan.lock` alongside `conanfile.py` in every
+  workflow and the install-build-deps composite. sccache restoration and the
+  timeout/key contract are enforced by check-merge-queue-readiness.sh.
 - Adopt Athena agent-contract v1 (#668): `AGENTS.md` carries the generated
   P001–P091 principles block (byte-compared against the canonical catalog by
   the reusable validator), root `CLAUDE.md` is the exact `@AGENTS.md` pointer,

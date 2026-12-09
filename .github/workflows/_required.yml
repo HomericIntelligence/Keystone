@@ -305,10 +305,13 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-24.04
-    # 20 -> 30: install-build-deps + conan install intermittently exceed 20 min
-    # on GitHub-hosted runners during cold-cache/slow-network windows, cancelling
-    # the job and cascading cancelled statuses to dependent jobs (see #656).
-    timeout-minutes: 30
+    # 20 -> 30 -> 45 (#669): install-build-deps + conan install intermittently
+    # exceed the bound on GitHub-hosted runners during cold-cache/slow-network
+    # windows, cancelling the job and cascading cancelled statuses to
+    # dependent jobs (see #656). Warm phases measure ~11m; 45m covers the
+    # cold-cache delta (image build, full conan builds, FetchContent) under
+    # a hard 60m cap enforced by check-merge-queue-readiness.sh.
+    timeout-minutes: 45
     needs: lint
 
     steps:
@@ -322,7 +325,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.conan2
-          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py', 'conan.lock') }}
           restore-keys: |
             conan-${{ runner.os }}-
 
@@ -385,7 +388,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.conan2
-          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py', 'conan.lock') }}
           restore-keys: |
             conan-${{ runner.os }}-
 
@@ -463,7 +466,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.conan2
-          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py', 'conan.lock') }}
           restore-keys: |
             conan-${{ runner.os }}-
 
@@ -915,7 +918,7 @@ jobs:
   coverage:
     name: coverage
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout code
@@ -930,7 +933,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.conan2
-          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py', 'conan.lock') }}
           restore-keys: |
             conan-${{ runner.os }}-
 
