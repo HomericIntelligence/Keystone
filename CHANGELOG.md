@@ -21,6 +21,11 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ### Changed
 
+- Restore C++ CodeQL analysis as a dedicated fleet-standard workflow
+  (`.github/workflows/codeql.yml`, #655): the proven `analyze` job moves out
+  of `_required.yml` verbatim (c-cpp manual Conan build + python), so both
+  workflows no longer upload SARIF under the same category and the
+  GitHub-managed dynamic workflow is no longer the only coverage.
 - `make lint` now runs natively when `clang-tidy`/`cppcheck` are installed on
   the host, uses the dev container only on explicit opt-in
   (`make LINT_IN_CONTAINER=1 lint`), and otherwise fails immediately with
