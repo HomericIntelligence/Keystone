@@ -21,6 +21,16 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ### Changed
 
+- Adopt Athena agent-contract v1 (#668): `AGENTS.md` carries the generated
+  P001–P091 principles block (byte-compared against the canonical catalog by
+  the reusable validator), root `CLAUDE.md` is the exact `@AGENTS.md` pointer,
+  and `_required.yml`, `extras.yml`, `profiling-weekly.yml`,
+  `release-please.yml`, and `codeql.yml` are direct callers of the immutable
+  `agent-contract-v1.0.0` provider — the `_required.yml` gate and each
+  terminal job depend on it. The direct-caller inventory is contract-checked
+  in `scripts/check-merge-queue-readiness.sh`, and
+  `tests/test_agent_contract.py` joins schema-validation. Also corrects the
+  extracted orchestration layer's home name to Agamemnon in `AGENTS.md`.
 - Add the fail-closed `required-checks-gate` aggregate job to `_required.yml`
   (#667): it runs with `always()` after every gating job and passes only when
   every needed result is exactly `success`, parsing `toJson(needs)` in a

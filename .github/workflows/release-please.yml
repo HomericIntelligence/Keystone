@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   release-please:
+    needs: agent-contract
     name: Release Please
     if: github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
@@ -92,3 +93,9 @@ jobs:
             build/x86.release/*.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  agent-contract:
+    name: agent-contract
+    permissions:
+      contents: read
+    uses: HomericIntelligence/Athena/.github/workflows/_agent-contract.yml@agent-contract-v1.0.0

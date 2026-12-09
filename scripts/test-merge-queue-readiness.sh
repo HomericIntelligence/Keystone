@@ -12,7 +12,7 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 setup() {
     FIXTURE="$TEST_ROOT/$1"
     mkdir -p "$FIXTURE/.github/workflows" "$FIXTURE/docs" "$FIXTURE/scripts"
-    cp "$SOURCE_ROOT"/.github/workflows/{_required,extras,release-please}.yml \
+    cp "$SOURCE_ROOT"/.github/workflows/{_required,extras,profiling-weekly,release-please,codeql}.yml \
         "$FIXTURE/.github/workflows/"
     mkdir -p "$FIXTURE/tests/fixtures"
     cp -R "$SOURCE_ROOT/tests/fixtures/merge-queue-readiness" "$FIXTURE/tests/fixtures/"
@@ -320,14 +320,14 @@ gate_without_always_is_rejected() {
 }
 
 gate_missing_gating_need_is_rejected() {
-    sed 's/\[lint, /[/' \
+    sed 's/agent-contract, lint, /agent-contract, /' \
         "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
     mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
     expect_rejection 'needs must equal every gating job'
 }
 
 gate_informational_need_is_rejected() {
-    sed 's/\[lint, /[markdownlint, lint, /' \
+    sed 's/agent-contract, lint, /agent-contract, markdownlint, lint, /' \
         "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
     mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
     expect_rejection 'needs must equal every gating job'
@@ -342,6 +342,19 @@ gate_checkout_is_rejected() {
     ' "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
     mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
     expect_rejection 'must not use actions'
+}
+
+uninventoried_workflow_is_rejected() {
+    cp "$FIXTURE/.github/workflows/extras.yml" \
+        "$FIXTURE/.github/workflows/rogue.yml"
+    expect_rejection 'not in agent-contract inventory'
+}
+
+terminal_job_without_contract_is_rejected() {
+    sed 's/needs: \[profiling-tests, agent-contract\]/needs: [profiling-tests]/' \
+        "$FIXTURE/.github/workflows/profiling-weekly.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/profiling-weekly.yml"
+    expect_rejection 'must depend on agent-contract transitively'
 }
 
 passed=0
@@ -360,7 +373,8 @@ for test in current_queue_contract_passes missing_required_trigger_is_rejected \
     release_surfaces_are_current release_mismatch_is_rejected \
     gate_result_table_passes missing_gate_is_rejected \
     gate_without_always_is_rejected gate_missing_gating_need_is_rejected \
-    gate_informational_need_is_rejected gate_checkout_is_rejected; do
+    gate_informational_need_is_rejected gate_checkout_is_rejected \
+    uninventoried_workflow_is_rejected terminal_job_without_contract_is_rejected; do
     setup "$test"
     if "$test"; then
         echo "PASS $test"

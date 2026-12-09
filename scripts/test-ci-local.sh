@@ -38,6 +38,18 @@ fi
 HELPER
         chmod +x "$FIXTURE/repo/scripts/$helper.sh"
     done
+    # schema-validation also runs the agent-contract test (#668); this harness
+    # exercises dispatch, not contract logic (covered by the real test), so
+    # stub it like the other generated helpers above.
+    cat > "$FIXTURE/repo/scripts/test_agent_contract.py" <<'PYEOF'
+#!/usr/bin/env python3
+import os
+
+calls = os.environ.get("CI_TEST_CALLS")
+if calls:
+    with open(calls, "a", encoding="utf-8") as handle:
+        handle.write("test_agent_contract.py\n")
+PYEOF
     git -C "$FIXTURE/repo" init -q
     git -C "$FIXTURE/repo" add .
     cat > "$FIXTURE/bin/engine" <<'ENGINE'

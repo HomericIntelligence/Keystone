@@ -1008,6 +1008,12 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
+  agent-contract:
+    name: agent-contract
+    permissions:
+      contents: read
+    uses: HomericIntelligence/Athena/.github/workflows/_agent-contract.yml@agent-contract-v1.0.0
+
   # ============================================================
   # required-checks-gate  (fail-closed aggregate, #667)
   #    Runs even when an upstream job fails (always()), needs every gating
@@ -1020,7 +1026,7 @@ jobs:
     name: required-checks-gate
     if: ${{ always() }}
     needs:
-      [lint, unit-tests, integration-tests, test, build, install, package,
+      [agent-contract, lint, unit-tests, integration-tests, test, build, install, package,
        schema-validation, deps-version-sync, release,
        security-dependency-scan, security-secrets-scan, coverage]
     runs-on: ubuntu-24.04
