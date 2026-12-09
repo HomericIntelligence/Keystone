@@ -21,6 +21,13 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ### Changed
 
+- Add the fail-closed `required-checks-gate` aggregate job to `_required.yml`
+  (#667): it runs with `always()` after every gating job and passes only when
+  every needed result is exactly `success`, parsing `toJson(needs)` in a
+  checkout-free, read-only step. The needs set is contract-checked by
+  `scripts/check-merge-queue-readiness.sh`, so a new gating job cannot drift
+  out of the aggregate. Live ruleset contexts are unchanged in this PR; the
+  cutover to the sole gate context is #671.
 - Restore C++ CodeQL analysis as a dedicated fleet-standard workflow
   (`.github/workflows/codeql.yml`, #655): the proven `analyze` job moves out
   of `_required.yml` verbatim (c-cpp manual Conan build + python), so both
