@@ -379,6 +379,60 @@ def require_required_checks_gate(
         fail(f"{path}: required-checks-gate step must exit 1 on a non-success result")
 
 
+def _conan_cache_key(job: dict[str, Any]) -> str | None:
+    for step in job.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        uses = step.get("uses") or ""
+        with_block = step.get("with") or {}
+        if "actions/cache" in str(uses) and ".conan2" in str(with_block.get("path", "")):
+            return str(with_block.get("key", ""))
+    return None
+
+
+def require_cold_cache_budget(path: Path, jobs: dict[str, Any], job_ids: tuple[str, ...]) -> None:
+    """Bounded cold-cache budget for the build/coverage contexts (#669).
+
+    Measured warm-cache phases on current main: ~13m total for coverage
+    (install-deps ~7m, conan install ~3m, build+tests ~2m). Cold cache adds
+    the dev-image build, full conan dependency builds, and FetchContent
+    downloads; the historical 30m bound cancelled mid-bootstrap. Jobs must
+    carry evidence-based headroom (45m) under a hard 60m cap, share one
+    deterministic conan cache keyed on every dependency input, and restore
+    sccache so repeated compiles stay cheap.
+    """
+    keys: set[str] = set()
+    for job_id in job_ids:
+        job = jobs.get(job_id)
+        if not isinstance(job, dict):
+            fail(f"{path}: cold-cache job {job_id} is missing")
+            continue
+        timeout = job.get("timeout-minutes")
+        if not isinstance(timeout, int) or isinstance(timeout, bool) or not 45 <= timeout <= 60:
+            fail(
+                f"{path}: {job_id} cold-cache timeout must be within [45, 60] "
+                f"minutes (measured budget), found {timeout!r}"
+            )
+        key = _conan_cache_key(job)
+        if key is None:
+            fail(f"{path}: {job_id} must restore the shared conan cache")
+        else:
+            keys.add(key)
+            if "hashFiles('conanfile.py'" not in key or "conan.lock" not in key:
+                fail(
+                    f"{path}: {job_id} conan cache key must include every "
+                    "dependency input (conanfile.py and conan.lock)"
+                )
+        if not any(
+            "sccache-action" in str(step.get("uses", ""))
+            for step in job.get("steps") or []
+            if isinstance(step, dict)
+        ):
+            fail(f"{path}: {job_id} must restore sccache")
+    if len(keys) > 1:
+        fail(f"{path}: build/coverage jobs must share one conan cache key")
+
+
 AGENT_CONTRACT_PROVIDER = (
     "HomericIntelligence/Athena/.github/workflows/"
     "_agent-contract.yml@agent-contract-v1.0.0"
@@ -462,6 +516,9 @@ for producer in PRODUCERS:
     )
     if producer == PRODUCERS[0]:
         require_required_checks_gate(producer, workflow, names)
+        require_cold_cache_budget(producer, workflow.get("jobs") or {}, ("build", "coverage"))
+    else:
+        require_cold_cache_budget(producer, workflow.get("jobs") or {}, ("coverage",))
 
 missing_contexts = REQUIRED_CONTEXTS.difference(emitted_required_contexts)
 if missing_contexts:

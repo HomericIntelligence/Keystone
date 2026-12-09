@@ -357,6 +357,31 @@ terminal_job_without_contract_is_rejected() {
     expect_rejection 'must depend on agent-contract transitively'
 }
 
+cold_timeout_too_small_is_rejected() {
+    awk '
+        /^  build:/ { in_job=1 }
+        in_job && /^  [[:alnum:]_-]+:/ && !/^  build:/ { in_job=0 }
+        in_job && /timeout-minutes:/ { sub(/[0-9]+/, "30"); print; next }
+        { print }
+    ' "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
+    expect_rejection 'cold-cache timeout must be within [45, 60] minutes'
+}
+
+conan_key_without_lockfile_is_rejected() {
+    sed "s/, 'conan.lock'//g" \
+        "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
+    expect_rejection 'conan cache key must include every dependency input'
+}
+
+sccache_removal_is_rejected() {
+    sed 's/sccache-action/sccache-removed/g' \
+        "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
+    expect_rejection 'must restore sccache'
+}
+
 passed=0
 failed=0
 for test in current_queue_contract_passes missing_required_trigger_is_rejected \
@@ -374,7 +399,9 @@ for test in current_queue_contract_passes missing_required_trigger_is_rejected \
     gate_result_table_passes missing_gate_is_rejected \
     gate_without_always_is_rejected gate_missing_gating_need_is_rejected \
     gate_informational_need_is_rejected gate_checkout_is_rejected \
-    uninventoried_workflow_is_rejected terminal_job_without_contract_is_rejected; do
+    uninventoried_workflow_is_rejected terminal_job_without_contract_is_rejected \
+    cold_timeout_too_small_is_rejected conan_key_without_lockfile_is_rejected \
+    sccache_removal_is_rejected; do
     setup "$test"
     if "$test"; then
         echo "PASS $test"
