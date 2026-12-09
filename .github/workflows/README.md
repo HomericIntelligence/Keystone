@@ -21,8 +21,11 @@ agent-contract validator (`agent-contract-v1.0.0`); the inventory is
 contract-checked by `scripts/check-merge-queue-readiness.sh` (#668), and a
 new workflow file fails that check until it is inventoried.
 
-The live baseline also requires `_required.yml`'s `install` job; the complete
-context list is recorded in the quality-gates guide below.
+The live baseline requires exactly one context, `_required.yml`'s
+`required-checks-gate` aggregate (#667, cut over in #671): it needs every
+gating job in that workflow, including the `agent-contract` consumer, and
+passes only when each needed result is `success`. The complete context list
+is recorded in the quality-gates guide below.
 
 The required and extras workflows execute their real jobs for both pull-request
 and `merge_group/checks_requested` commits. Event-and-SHA-scoped concurrency
