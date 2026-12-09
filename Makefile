@@ -249,10 +249,23 @@ pre-commit: format.check lint.clang-tidy test.basic
 
 .PHONY: lint lint-clang-tidy lint-cppcheck
 
+# Native-first lint (#636 residual): run on the host when clang-tidy and
+# cppcheck are installed (system package manager, per AGENTS.md); the dev
+# container is opt-in via LINT_IN_CONTAINER=1. Missing tools without the
+# opt-in fails loudly instead of silently starting a container.
+HAVE_LINT_TOOLS := $(shell command -v clang-tidy >/dev/null 2>&1 && command -v cppcheck >/dev/null 2>&1 && echo yes)
+LINT_IN_CONTAINER ?= 0
+
 lint:
 	@echo "Running static analysis..."
+ifeq ($(HAVE_LINT_TOOLS),yes)
+	uv run ./scripts/run_static_analysis.sh $(LINT_FLAGS)
+else ifeq ($(LINT_IN_CONTAINER),1)
 	$(CONTAINER_CHECK)
 	$(CONTAINER_PREFIX) ./scripts/run_static_analysis.sh $(LINT_FLAGS);
+else
+	$(error clang-tidy/cppcheck not found on host: install them via the system package manager, or re-run with 'make LINT_IN_CONTAINER=1 lint')
+endif
 
 %.clang-tidy:
 	@echo "Running clang-tidy..."

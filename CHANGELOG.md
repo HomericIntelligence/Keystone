@@ -21,6 +21,10 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ### Changed
 
+- `make lint` now runs natively when `clang-tidy`/`cppcheck` are installed on
+  the host, uses the dev container only on explicit opt-in
+  (`make LINT_IN_CONTAINER=1 lint`), and otherwise fails immediately with
+  install guidance instead of auto-starting a container (#636 residual).
 - Preserve grouped package names while fixing their dependency metadata. Derive
   DEB runtime library requirements from packaged ELF files and reject dependency
   inspection failures; retain RPM automatic requirements and provides.
