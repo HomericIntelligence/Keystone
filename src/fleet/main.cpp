@@ -12,6 +12,7 @@ extern "C" {
 #endif
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <csignal>
@@ -78,8 +79,8 @@ bool boundedText(std::string_view value) {
 // record behind the attachment.
 std::string payloadHash(std::string_view payload) {
   auto hash = 14695981039346656037ULL;
-  for (const unsigned char character : payload) {
-    hash ^= character;
+  for (const unsigned char CHARACTER : payload) {
+    hash ^= CHARACTER;
     hash *= 1099511628211ULL;
   }
   std::ostringstream output;
@@ -372,8 +373,8 @@ class Gateway {
     std::string delivery_id;
     bool acked{};
   };
-  std::map<std::string, StageRecord> stage_commands_;
-  std::string pending_stage_command_;
+  std::map<std::string, StageRecord> stage_commands;
+  std::string pending_stage_command;
 
   static std::string stageText(const Json& object, const char* key) {
     if (!object.contains(key) || !object.at(key).is_string()) {
@@ -386,7 +387,7 @@ class Gateway {
   // exact field set, bounded identifiers, hex references, and a
   // generation/assignment match against this attachment. Stable error codes
   // let the owner reconcile without executing anything.
-  std::string validateStageCommand(const Json& frame) {
+  std::string validateStageCommand(const Json& frame) const {
     static constexpr std::array<const char*, 13> REQUIRED = {
         "schema",       "commandId",  "idempotencyKey", "generation",
         "stage",        "planSha256", "baseRevision",   "branch",
@@ -428,10 +429,10 @@ class Gateway {
         !frame.at("assignment").is_object()) {
       throw std::runtime_error("stage_invalid_field");
     }
-    const Json& ASSIGNMENT = frame.at("assignment");
-    if (!ASSIGNMENT.contains("workerId") ||
-        !ASSIGNMENT.at("workerId").is_string() ||
-        ASSIGNMENT.at("workerId").get<std::string>() != cfg.worker) {
+    const Json& assignment = frame.at("assignment");
+    if (!assignment.contains("workerId") ||
+        !assignment.at("workerId").is_string() ||
+        assignment.at("workerId").get<std::string>() != cfg.worker) {
       throw std::runtime_error("stage_assignment_mismatch");
     }
     return COMMAND_ID;
@@ -440,7 +441,7 @@ class Gateway {
   // Bounded receipt fence (#695): a receipt carries digests/references only.
   // Bodies, unknown fields, foreign generations, and commands this
   // attachment never delivered are rejected before any publish.
-  void validateStageReceipt(const Json& frame) {
+  void validateStageReceipt(const Json& frame) const {
     static constexpr std::array<const char*, 6> ALLOWED = {
         "schema",       "commandId", "generation",
         "resultDigest", "resultRef", "status"};
@@ -471,7 +472,7 @@ class Gateway {
     if (frame.contains("status") && !identifier(stageText(frame, "status"))) {
       throw std::runtime_error("stage_receipt_invalid_field");
     }
-    if (!stage_commands_.contains(COMMAND_ID)) {
+    if (!stage_commands.contains(COMMAND_ID)) {
       throw std::runtime_error("stage_receipt_unknown_command");
     }
   }
@@ -607,8 +608,8 @@ class Gateway {
         STAGE.value("schema", Json()) == "hi/fleet/stage/v1") {
       const auto COMMAND_ID = validateStageCommand(STAGE);
       const auto HASH = payloadHash(PAYLOAD);
-      const auto EXISTING = stage_commands_.find(COMMAND_ID);
-      if (EXISTING != stage_commands_.end() && EXISTING->second.acked) {
+      const auto EXISTING = stage_commands.find(COMMAND_ID);
+      if (EXISTING != stage_commands.end() && EXISTING->second.acked) {
         if (EXISTING->second.hash != HASH) {
           throw std::runtime_error("stage_command_conflict");
         }
@@ -630,8 +631,9 @@ class Gateway {
                 {"firstDeliveryId", FIRST_DELIVERY},
                 {"subject", pending_subject}};
       }
-      stage_commands_[COMMAND_ID] = {HASH, delivery, false};
-      pending_stage_command_ = COMMAND_ID;
+      stage_commands[COMMAND_ID] = {
+          .hash = HASH, .delivery_id = delivery, .acked = false};
+      pending_stage_command = COMMAND_ID;
       stage_command = {{"commandId", COMMAND_ID},
                        {"stage", STAGE.at("stage")},
                        {"generation", STAGE.at("generation")},
@@ -718,13 +720,13 @@ class Gateway {
                                .bytes = pending_bytes,
                                .result = result});
     check(status);
-    if (operation == "ack" && !pending_stage_command_.empty()) {
-      stage_commands_[pending_stage_command_].acked = true;
+    if (operation == "ack" && !pending_stage_command.empty()) {
+      stage_commands[pending_stage_command].acked = true;
     }
     if (operation != "inProgress") {
       pending.reset();
       delivery.clear();
-      pending_stage_command_.clear();
+      pending_stage_command.clear();
     }
     return {{"ok", true},
             {"confirmation", operation == "ack" ? "broker" : "transport"}};

@@ -294,7 +294,7 @@ class FleetGateway : public ::testing::Test {
     EXPECT_EQ(js_GetConsumerInfo(&info, js, "homeric-myrmidon", "agent-one",
                                  nullptr, nullptr),
               NATS_OK);
-    const int PENDING = info->NumAckPending;
+    const int PENDING = static_cast<int>(info->NumAckPending);
     jsConsumerInfo_Destroy(info);
     return PENDING;
   }
@@ -648,12 +648,12 @@ TEST_F(FleetGateway, StageReceiptPublishValidated) {
                            {"messageId", "receipt-1"}})
                 .at("ok"),
             true);
-  auto withBody = RECEIPT;
-  withBody["resultBody"] = "SECRET-RESULT";
+  auto with_body = RECEIPT;
+  with_body["resultBody"] = "SECRET-RESULT";
   const auto BODY_RESPONSE =
       child->request({{"operation", "publish"},
                       {"subject", "hi.fleet.events.worker-one"},
-                      {"payload", withBody.dump()},
+                      {"payload", with_body.dump()},
                       {"messageId", "receipt-2"}});
   ASSERT_EQ(BODY_RESPONSE.at("ok"), false);
   EXPECT_EQ(BODY_RESPONSE.at("error"), "stage_receipt_body_forbidden");
