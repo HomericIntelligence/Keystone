@@ -86,3 +86,9 @@ jobs:
         uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370  # v3
         with:
           category: "/language:${{ matrix.language }}"
+
+  agent-contract:
+    name: agent-contract
+    permissions:
+      contents: read
+    uses: HomericIntelligence/Athena/.github/workflows/_agent-contract.yml@agent-contract-v1.0.0

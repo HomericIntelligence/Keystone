@@ -333,6 +333,11 @@ def require_required_checks_gate(
     expected_needs = {
         job_id for job_id, name in names.items() if name in REQUIRED_CONTEXTS
     }
+    # #668: the Athena agent-contract consumer is a mandatory gate need even
+    # though it is not yet a live ruleset context (that cutover is #671).
+    if names.get("agent-contract") != "agent-contract":
+        fail(f"{path}: agent-contract consumer job is required by the gate")
+    expected_needs.add("agent-contract")
     needs = gate.get("needs")
     if isinstance(needs, str):
         needs = [needs]
@@ -372,6 +377,73 @@ def require_required_checks_gate(
         fail(f"{path}: required-checks-gate step must require every result to be success")
     elif "sys.exit(1)" not in script:
         fail(f"{path}: required-checks-gate step must exit 1 on a non-success result")
+
+
+AGENT_CONTRACT_PROVIDER = (
+    "HomericIntelligence/Athena/.github/workflows/"
+    "_agent-contract.yml@agent-contract-v1.0.0"
+)
+# Direct-caller inventory (#668 amendment): every protected-event or
+# publish/release workflow in .github/workflows must call the immutable
+# Athena provider. Terminal jobs must depend on it transitively.
+DIRECT_CALLERS = {
+    "_required.yml": "required-checks-gate",
+    "extras.yml": None,
+    "profiling-weekly.yml": "profiling-summary",
+    "release-please.yml": "publish",
+    "codeql.yml": None,
+}
+
+
+def _needs_closure(jobs: dict[str, Any], start: str) -> set[str]:
+    seen: set[str] = set()
+    stack = jobs.get(start, {}).get("needs") or []
+    if isinstance(stack, str):
+        stack = [stack]
+    while stack:
+        job = stack.pop()
+        if job in seen or job not in jobs:
+            continue
+        seen.add(job)
+        nxt = jobs[job].get("needs") or []
+        stack.extend([nxt] if isinstance(nxt, str) else nxt)
+    return seen
+
+
+def require_direct_caller_inventory() -> None:
+    directory = Path(".github/workflows")
+    discovered = {path.name for path in discover_workflow_files(directory)}
+    for name in sorted(discovered - set(DIRECT_CALLERS)):
+        fail(f".github/workflows/{name}: workflow not in agent-contract inventory")
+    for name, terminal_job in sorted(DIRECT_CALLERS.items()):
+        path = directory / name
+        if name not in discovered:
+            fail(f"{path}: inventoried direct caller is missing")
+            continue
+        workflow = load_workflow(path)
+        jobs = workflow.get("jobs")
+        if not isinstance(jobs, dict):
+            fail(f"{path}: jobs must be a mapping")
+            continue
+        job = jobs.get("agent-contract")
+        if not isinstance(job, dict):
+            fail(f"{path}: missing agent-contract direct-caller job")
+            continue
+        if job.get("uses") != AGENT_CONTRACT_PROVIDER:
+            fail(f"{path}: agent-contract job must use the immutable provider ref")
+        if job.get("permissions") != {"contents": "read"}:
+            fail(f"{path}: agent-contract job must hold read-only permissions")
+        if "secrets" in job:
+            fail(f"{path}: agent-contract job must not pass secrets")
+        if terminal_job is not None and terminal_job != "required-checks-gate":
+            if "agent-contract" not in _needs_closure(jobs, terminal_job):
+                fail(
+                    f"{path}: terminal job {terminal_job} must depend on "
+                    "agent-contract transitively"
+                )
+
+
+require_direct_caller_inventory()
 
 
 for violation in smoke_carrier_violations(

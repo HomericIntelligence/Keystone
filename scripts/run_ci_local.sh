@@ -203,7 +203,8 @@ run_schema-validation() {
     # Validate both extensions, the negative fixture, and actual queue topology.
     run_in_container "./scripts/check-workflow-schema.sh" &&
     run_in_container "./scripts/test-workflow-schema-validation.sh" &&
-    run_in_container "./scripts/check-merge-queue-readiness.sh"
+    run_in_container "./scripts/check-merge-queue-readiness.sh" &&
+    run_in_container "uv run --locked python scripts/test_agent_contract.py"
 }
 
 run_security-secrets-scan() {

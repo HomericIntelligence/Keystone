@@ -95,7 +95,7 @@ jobs:
   profiling-summary:
     name: Profiling Tests Summary
     runs-on: ubuntu-24.04
-    needs: [profiling-tests]
+    needs: [profiling-tests, agent-contract]
     if: always()
 
     steps:
@@ -107,3 +107,9 @@ jobs:
           fi
 
           echo "✅ All profiling tests passed!"
+
+  agent-contract:
+    name: agent-contract
+    permissions:
+      contents: read
+    uses: HomericIntelligence/Athena/.github/workflows/_agent-contract.yml@agent-contract-v1.0.0

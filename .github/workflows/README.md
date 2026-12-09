@@ -12,6 +12,14 @@ security scanning of the Keystone HMAS (Hierarchical Multi-Agent System) codebas
 - **`extras.yml`** emits the separately required `coverage` context and advisory
   benchmark/NATS checks.
 - **`release-please.yml`** manages releases after pushes to `main`.
+- **`codeql.yml`** runs the standalone CodeQL analysis (c-cpp manual build +
+  python) moved out of `_required.yml` (#655).
+- **`profiling-weekly.yml`** runs the scheduled slow profiling suite.
+
+Every workflow above is a direct caller of the immutable Athena
+agent-contract validator (`agent-contract-v1.0.0`); the inventory is
+contract-checked by `scripts/check-merge-queue-readiness.sh` (#668), and a
+new workflow file fails that check until it is inventoried.
 
 The live baseline also requires `_required.yml`'s `install` job; the complete
 context list is recorded in the quality-gates guide below.
