@@ -248,6 +248,102 @@ release_mismatch_is_rejected() {
     fi
 }
 
+gate_script() {
+    # Extract the gate step's embedded Python, mirroring release_version_check.
+    awk '
+        /^      - name: Verify every required job succeeded$/ { selected=1 }
+        selected && /^          python3 - <<.*PYEOF/ { in_script=1; next }
+        in_script && /^          PYEOF/ { exit }
+        in_script { sub(/^          /, ""); print }
+    ' "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/gate.py"
+    [ -s "$FIXTURE/gate.py" ]
+}
+
+gate_cases() {
+    python3 - "$FIXTURE/gate.py" <<'PYEOF'
+import json
+import os
+import subprocess
+import sys
+
+gate = sys.argv[1]
+jobs = ["lint", "unit-tests", "integration-tests", "test", "build", "install",
+        "package", "schema-validation", "deps-version-sync", "release",
+        "security-dependency-scan", "security-secrets-scan", "coverage"]
+
+def needs(**overrides):
+    doc = {job: {"result": "success"} for job in jobs}
+    doc.update(overrides)
+    return doc
+
+cases = [
+    ("all-success", needs(), 0),
+    ("one-failure", needs(lint={"result": "failure"}), 1),
+    ("one-cancelled", needs(build={"result": "cancelled"}), 1),
+    ("one-skipped", needs(coverage={"result": "skipped"}), 1),
+    ("missing-result", needs(release={}), 1),
+    ("unknown-result", needs(package={"result": "timed_out"}), 1),
+    ("empty-needs", {}, 1),
+]
+ok = True
+for label, doc, expect in cases:
+    env = dict(os.environ, NEEDS_JSON=json.dumps(doc))
+    rc = subprocess.run([sys.executable, gate], env=env,
+                        capture_output=True, text=True).returncode
+    passed = (rc == 0) if expect == 0 else (rc != 0)
+    print(f"gate-case {label}: rc={rc} {'ok' if passed else 'BAD'}")
+    ok = ok and passed
+sys.exit(0 if ok else 1)
+PYEOF
+}
+
+gate_result_table_passes() {
+    gate_script || return 1
+    gate_cases
+}
+
+missing_gate_is_rejected() {
+    awk '
+        /^  required-checks-gate:/ { skip=1; next }
+        skip && /^  [[:alnum:]_-]+:/ { skip=0 }
+        !skip { print }
+    ' "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
+    expect_rejection 'required-checks-gate'
+}
+
+gate_without_always_is_rejected() {
+    awk '{ if ($0 ~ /if: \$\{\{ always\(\) \}\}/) sub(/always\(\)/, "cancelled()"); print }' \
+        "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
+    expect_rejection 'required-checks-gate must run with if:'
+}
+
+gate_missing_gating_need_is_rejected() {
+    sed 's/\[lint, /[/' \
+        "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
+    expect_rejection 'needs must equal every gating job'
+}
+
+gate_informational_need_is_rejected() {
+    sed 's/\[lint, /[markdownlint, lint, /' \
+        "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
+    expect_rejection 'needs must equal every gating job'
+}
+
+gate_checkout_is_rejected() {
+    awk '
+        { print }
+        /^      - name: Verify every required job succeeded$/ {
+            print "        uses: actions/checkout@v4"
+        }
+    ' "$FIXTURE/.github/workflows/_required.yml" > "$FIXTURE/changed.yml"
+    mv "$FIXTURE/changed.yml" "$FIXTURE/.github/workflows/_required.yml"
+    expect_rejection 'must not use actions'
+}
+
 passed=0
 failed=0
 for test in current_queue_contract_passes missing_required_trigger_is_rejected \
@@ -261,7 +357,10 @@ for test in current_queue_contract_passes missing_required_trigger_is_rejected \
     valid_extra_dependency_passes dependency_failure_cannot_be_ignored \
     all_required_step_failures_cannot_be_ignored required_step_event_guard_is_rejected \
     ref_only_concurrency_is_rejected smoke_carrier_is_rejected \
-    release_surfaces_are_current release_mismatch_is_rejected; do
+    release_surfaces_are_current release_mismatch_is_rejected \
+    gate_result_table_passes missing_gate_is_rejected \
+    gate_without_always_is_rejected gate_missing_gating_need_is_rejected \
+    gate_informational_need_is_rejected gate_checkout_is_rejected; do
     setup "$test"
     if "$test"; then
         echo "PASS $test"

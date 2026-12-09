@@ -1007,3 +1007,48 @@ jobs:
           fail_ci_if_error: false
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # ============================================================
+  # required-checks-gate  (fail-closed aggregate, #667)
+  #    Runs even when an upstream job fails (always()), needs every gating
+  #    job in this workflow, and passes only when every needed result is
+  #    exactly "success". The needs set is contract-checked by
+  #    scripts/check-merge-queue-readiness.sh: adding a gating job without
+  #    adding it here fails schema-validation.
+  # ============================================================
+  required-checks-gate:
+    name: required-checks-gate
+    if: ${{ always() }}
+    needs:
+      [lint, unit-tests, integration-tests, test, build, install, package,
+       schema-validation, deps-version-sync, release,
+       security-dependency-scan, security-secrets-scan, coverage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Verify every required job succeeded
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+        run: |
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          if not needs:
+              print("required-checks-gate: no needed jobs reported; failing closed")
+              sys.exit(1)
+          failed = {
+              job: (entry.get("result") if isinstance(entry, dict) else None)
+              for job, entry in needs.items()
+          }
+          failed = {j: r for j, r in failed.items() if r != "success"}
+          if failed:
+              for job, result in sorted(failed.items()):
+                  print(f"required-checks-gate: {job} result={result!r} (expected 'success')")
+              sys.exit(1)
+          print(f"required-checks-gate: all {len(needs)} required jobs succeeded")
+          PYEOF

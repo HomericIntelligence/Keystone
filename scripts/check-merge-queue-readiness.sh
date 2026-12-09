@@ -315,6 +315,65 @@ def require_context_reachability(
     return set(owned_contexts)
 
 
+def require_required_checks_gate(
+    path: Path, workflow: dict[str, Any], names: dict[str, str]
+) -> None:
+    """Fail closed unless _required.yml carries the aggregate gate (#667)."""
+    jobs = workflow.get("jobs", {})
+    by_id = jobs.get("required-checks-gate")
+    by_name = [job_id for job_id, name in names.items() if name == "required-checks-gate"]
+    if not isinstance(by_id, dict) or by_name != ["required-checks-gate"]:
+        fail(f"{path}: exactly one required-checks-gate job (id and name) is required")
+        return
+    gate = by_id
+
+    if gate.get("if") != "${{ always() }}":
+        fail(f"{path}: required-checks-gate must run with if: ${{{{ always() }}}}")
+
+    expected_needs = {
+        job_id for job_id, name in names.items() if name in REQUIRED_CONTEXTS
+    }
+    needs = gate.get("needs")
+    if isinstance(needs, str):
+        needs = [needs]
+    if not isinstance(needs, list) or any(not isinstance(n, str) for n in needs):
+        fail(f"{path}: required-checks-gate needs must be a list of job ids")
+        return
+    if set(needs) != expected_needs or len(needs) != len(set(needs)):
+        fail(
+            f"{path}: required-checks-gate needs must equal every gating job "
+            f"(missing={sorted(expected_needs - set(needs))}, "
+            f"extra={sorted(set(needs) - expected_needs)})"
+        )
+
+    if gate.get("permissions") != {"contents": "read"}:
+        fail(f"{path}: required-checks-gate must hold read-only permissions")
+    timeout = gate.get("timeout-minutes")
+    if not isinstance(timeout, int) or isinstance(timeout, bool) or not 1 <= timeout <= 30:
+        fail(f"{path}: required-checks-gate timeout-minutes must be bounded (1-30)")
+    if not gate.get("runs-on"):
+        fail(f"{path}: required-checks-gate must declare runs-on")
+
+    if "secrets." in str(gate):
+        fail(f"{path}: required-checks-gate must not reference secrets")
+    steps = gate.get("steps")
+    if not isinstance(steps, list) or len(steps) != 1 or not isinstance(steps[0], dict):
+        fail(f"{path}: required-checks-gate must have exactly one verification step")
+        return
+    step = steps[0]
+    if "uses" in step:
+        fail(f"{path}: required-checks-gate step must not use actions (no checkout/cache/install)")
+        return
+    env = step.get("env")
+    if not isinstance(env, dict) or "toJson(needs)" not in str(env.get("NEEDS_JSON", "")):
+        fail(f"{path}: required-checks-gate step must pass toJson(needs) via NEEDS_JSON")
+    script = step.get("run")
+    if not isinstance(script, str) or "result" not in script or "success" not in script:
+        fail(f"{path}: required-checks-gate step must require every result to be success")
+    elif "sys.exit(1)" not in script:
+        fail(f"{path}: required-checks-gate step must exit 1 on a non-success result")
+
+
 for violation in smoke_carrier_violations(
     discover_workflow_files(Path(".github/workflows"))
 ):
@@ -329,6 +388,8 @@ for producer in PRODUCERS:
     emitted_required_contexts.update(
         require_context_reachability(producer, workflow, names)
     )
+    if producer == PRODUCERS[0]:
+        require_required_checks_gate(producer, workflow, names)
 
 missing_contexts = REQUIRED_CONTEXTS.difference(emitted_required_contexts)
 if missing_contexts:
