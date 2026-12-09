@@ -26,6 +26,12 @@ Starting from v0.2.0, this file is maintained automatically by
   of `_required.yml` verbatim (c-cpp manual Conan build + python), so both
   workflows no longer upload SARIF under the same category and the
   GitHub-managed dynamic workflow is no longer the only coverage.
+- Remove the obsolete TaskClaimer residue left by the ADR-016 extraction:
+  delete the dead Python integration test merged by #682 (it imported the
+  deleted `keystone.task_claimer` module) and the stale
+  `keystone_task_claimer_in_flight_count` Prometheus gauge together with its
+  now-unused `Metrics` in-flight counter. The TaskClaimer integration-test
+  requirement itself moves to Agamemnon (#297).
 - Preserve grouped package names while fixing their dependency metadata. Derive
   DEB runtime library requirements from packaged ELF files and reject dependency
   inspection failures; retain RPM automatic requirements and provides.
