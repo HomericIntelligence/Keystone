@@ -162,6 +162,40 @@ must never pull or acknowledge a work message to animate it. Observation frames
 carry no authority to change a task. The attachment reader must drain stdout;
 backpressure stops that binding without creating additional work deliveries.
 
+## Stage commands and receipts
+
+A `hi/fleet/stage/v1` frame delivered through `pull` is validated before it
+is offered for execution (contract frozen by Agamemnon#527):
+
+- Exact field set: `schema`, `commandId`, `idempotencyKey`, `generation`,
+  `stage`, `planSha256`, `baseRevision`, `branch`, `workspaceKey`,
+  `promptRef`, `promptSha256`, `budgets`, `assignment`. Unknown fields are
+  rejected (`stage_unknown_field`); any prompt/result **body** field is
+  rejected (`stage_prompt_body_forbidden`) — the frame carries references
+  only: `promptRef` is 32 lowercase hex, `planSha256`/`promptSha256` are
+  64 lowercase hex.
+- `generation` must equal the attachment generation and
+  `assignment.workerId` must equal the configured worker; mismatches fail
+  (`stage_generation_mismatch` / `stage_assignment_mismatch`) and the
+  delivery stays unacknowledged for explicit reconciliation.
+- A valid frame is delivered once with a `stageCommand` summary
+  (`commandId`, `stage`, `generation`, `promptRef`). Within a session, a
+  redelivery of the same `commandId` with identical payload after
+  acknowledgment is acknowledged from the record
+  (`duplicateStageCommand`) without re-delivering the payload; the same
+  `commandId` with a different payload fails closed
+  (`stage_command_conflict`, unacknowledged).
+- Receipts return through `publish` as `hi/fleet/stage-receipt/v1` frames
+  carrying `commandId`, `resultDigest` (64 hex), optional `resultRef`
+  (32 hex), generation, and status. Bodies, unknown fields, foreign
+  generations, and receipts for commands this attachment never delivered
+  are rejected before publishing.
+
+Task-backed stages arrive on the configured role subject; control stages
+use the `hi.fleet.control.{workerId}` filter the gateway already accepts.
+Durable admission and cross-session idempotency remain Agamemnon's record;
+the gateway record is per-attachment.
+
 ## Validation and limits
 
 1. Put `nats-server` on PATH and run `just fleet-test`. It builds at most two jobs
