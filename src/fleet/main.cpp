@@ -387,7 +387,7 @@ class Gateway {
   // exact field set, bounded identifiers, hex references, and a
   // generation/assignment match against this attachment. Stable error codes
   // let the owner reconcile without executing anything.
-  std::string validateStageCommand(const Json& frame) const {
+  [[nodiscard]] std::string validateStageCommand(const Json& frame) const {
     static constexpr std::array<const char*, 13> REQUIRED = {
         "schema",       "commandId",  "idempotencyKey", "generation",
         "stage",        "planSha256", "baseRevision",   "branch",
