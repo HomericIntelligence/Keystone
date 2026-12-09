@@ -266,6 +266,38 @@ class FleetGateway : public ::testing::Test {
   static Json pull(Child& child) {
     return child.request({{"operation", "pull"}});
   }
+  void publishStage(const Json& frame) {
+    const auto BYTES = frame.dump();
+    ASSERT_EQ(
+        js_Publish(nullptr, js, "hi.myrmidon.cpp.contributor.task.task-one",
+                   BYTES.data(), static_cast<int>(BYTES.size()), nullptr,
+                   nullptr),
+        NATS_OK);
+  }
+  static Json stageFrame() {
+    return {{"schema", "hi/fleet/stage/v1"},
+            {"commandId", "stage-cmd-1"},
+            {"idempotencyKey", "idem-1"},
+            {"generation", 7},
+            {"stage", "implement"},
+            {"planSha256", std::string(64, 'a')},
+            {"baseRevision", "abc123"},
+            {"branch", "feat/695-stage"},
+            {"workspaceKey", "ws-1"},
+            {"promptRef", std::string(32, 'b')},
+            {"promptSha256", std::string(64, 'c')},
+            {"budgets", {{"maxTokens", 1000}}},
+            {"assignment", {{"workerId", "worker-one"}}}};
+  }
+  int ackPending() {
+    jsConsumerInfo* info{};
+    EXPECT_EQ(js_GetConsumerInfo(&info, js, "homeric-myrmidon", "agent-one",
+                                 nullptr, nullptr),
+              NATS_OK);
+    const int PENDING = static_cast<int>(info->NumAckPending);
+    jsConsumerInfo_Destroy(info);
+    return PENDING;
+  }
   std::string directory;
   std::string url;
   natsConnection* connection{};
@@ -492,6 +524,148 @@ TEST_F(FleetGateway, InvalidJsonDoesNotLeakContentAndSubsequentRequestsWork) {
   EXPECT_EQ(ERROR.at("ok"), false);
   EXPECT_EQ(ERROR.dump().find("DO-NOT-LOG-SECRET"), std::string::npos);
   EXPECT_EQ(pull(*child).at("ok"), true);
+}
+
+TEST_F(FleetGateway, StageCommandDeliveredOnceAckAfterOwnerConfirmation) {
+  publishStage(stageFrame());
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), true);
+  EXPECT_EQ(RESPONSE.at("stageCommand").at("commandId"), "stage-cmd-1");
+  EXPECT_EQ(RESPONSE.at("stageCommand").at("promptRef"), std::string(32, 'b'));
+  EXPECT_EQ(RESPONSE.at("stageCommand").at("generation"), 7);
+  EXPECT_EQ(ackPending(), 1);
+  EXPECT_EQ(child
+                ->request({{"operation", "ack"},
+                           {"deliveryId", RESPONSE.at("deliveryId")}})
+                .at("ok"),
+            true);
+  EXPECT_EQ(ackPending(), 0);
+}
+
+TEST_F(FleetGateway, DuplicateStageCommandAcknowledgedFromRecord) {
+  publishStage(stageFrame());
+  publishStage(stageFrame());
+  auto child = gateway();
+  const auto FIRST = pull(*child);
+  ASSERT_EQ(FIRST.at("ok"), true);
+  ASSERT_EQ(child
+                ->request({{"operation", "ack"},
+                           {"deliveryId", FIRST.at("deliveryId")}})
+                .at("ok"),
+            true);
+  const auto SECOND = pull(*child);
+  ASSERT_EQ(SECOND.at("ok"), true);
+  EXPECT_EQ(SECOND.at("duplicateStageCommand"), true);
+  EXPECT_EQ(SECOND.at("commandId"), "stage-cmd-1");
+  EXPECT_EQ(SECOND.at("firstDeliveryId"), FIRST.at("deliveryId"));
+  EXPECT_FALSE(SECOND.contains("payload"));
+  EXPECT_EQ(ackPending(), 0);
+}
+
+TEST_F(FleetGateway, ConflictingStageCommandRejectedUnacked) {
+  publishStage(stageFrame());
+  auto child = gateway();
+  const auto FIRST = pull(*child);
+  ASSERT_EQ(FIRST.at("ok"), true);
+  ASSERT_EQ(child
+                ->request({{"operation", "ack"},
+                           {"deliveryId", FIRST.at("deliveryId")}})
+                .at("ok"),
+            true);
+  auto conflicting = stageFrame();
+  conflicting["promptRef"] = std::string(32, 'd');
+  publishStage(conflicting);
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_command_conflict");
+  EXPECT_EQ(ackPending(), 1);
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, PromptBodyInStageFrameRejectedUnacked) {
+  auto frame = stageFrame();
+  frame.erase("promptRef");
+  frame["prompt"] = "SECRET-PROMPT-BODY";
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_prompt_body_forbidden");
+  EXPECT_EQ(ackPending(), 1);
+  EXPECT_EQ(Json(child->observations).dump().find("SECRET-PROMPT-BODY"),
+            std::string::npos);
+  // The rejected delivery is still pending; a fresh pull must refuse, and
+  // detach must happen without acking.
+  EXPECT_EQ(pull(*child).at("error"), "delivery_pending");
+  EXPECT_EQ(child->finish(), 0);
+  EXPECT_EQ(ackPending(), 1);
+}
+
+TEST_F(FleetGateway, GenerationMismatchStaysUnacked) {
+  auto frame = stageFrame();
+  frame["generation"] = 99;
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_generation_mismatch");
+  EXPECT_EQ(ackPending(), 1);
+  EXPECT_EQ(child->finish(), 0);
+  EXPECT_EQ(ackPending(), 1);
+}
+
+TEST_F(FleetGateway, UnknownStageFieldRejected) {
+  auto frame = stageFrame();
+  frame["surprise"] = 1;
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_unknown_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, StageReceiptPublishValidated) {
+  publishStage(stageFrame());
+  auto child = gateway();
+  const auto FIRST = pull(*child);
+  ASSERT_EQ(FIRST.at("ok"), true);
+  ASSERT_EQ(child
+                ->request({{"operation", "ack"},
+                           {"deliveryId", FIRST.at("deliveryId")}})
+                .at("ok"),
+            true);
+  const Json RECEIPT{{"schema", "hi/fleet/stage-receipt/v1"},
+                     {"commandId", "stage-cmd-1"},
+                     {"generation", 7},
+                     {"resultDigest", std::string(64, 'e')},
+                     {"resultRef", std::string(32, 'f')}};
+  EXPECT_EQ(child
+                ->request({{"operation", "publish"},
+                           {"subject", "hi.fleet.events.worker-one"},
+                           {"payload", RECEIPT.dump()},
+                           {"messageId", "receipt-1"}})
+                .at("ok"),
+            true);
+  auto with_body = RECEIPT;
+  with_body["resultBody"] = "SECRET-RESULT";
+  const auto BODY_RESPONSE =
+      child->request({{"operation", "publish"},
+                      {"subject", "hi.fleet.events.worker-one"},
+                      {"payload", with_body.dump()},
+                      {"messageId", "receipt-2"}});
+  ASSERT_EQ(BODY_RESPONSE.at("ok"), false);
+  EXPECT_EQ(BODY_RESPONSE.at("error"), "stage_receipt_body_forbidden");
+  auto foreign = RECEIPT;
+  foreign["commandId"] = "stage-cmd-other";
+  const auto FOREIGN_RESPONSE =
+      child->request({{"operation", "publish"},
+                      {"subject", "hi.fleet.events.worker-one"},
+                      {"payload", foreign.dump()},
+                      {"messageId", "receipt-3"}});
+  ASSERT_EQ(FOREIGN_RESPONSE.at("ok"), false);
+  EXPECT_EQ(FOREIGN_RESPONSE.at("error"), "stage_receipt_unknown_command");
 }
 
 TEST_F(FleetGateway, RejectsConsumerWithoutExplicitAcknowledgments) {

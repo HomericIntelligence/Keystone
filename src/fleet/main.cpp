@@ -12,6 +12,7 @@ extern "C" {
 #endif
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <csignal>
@@ -22,6 +23,7 @@ extern "C" {
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <nlohmann/json_fwd.hpp>
@@ -57,6 +59,33 @@ bool identifier(std::string_view value) {
                   (c >= '0' && c <= '9') || c == '_' || c == '-' || c == ':' ||
                   c == '.';
          });
+}
+
+bool lowerHex(std::string_view value, std::size_t length) {
+  return value.size() == length &&
+         std::ranges::all_of(value, [](unsigned char c) {
+           return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+         });
+}
+
+bool boundedText(std::string_view value) {
+  return !value.empty() && value.size() <= 128 &&
+         std::ranges::all_of(
+             value, [](unsigned char c) { return c >= 0x20 && c != 0x7f; });
+}
+
+// In-session payload fingerprint for stage-command idempotency. This is a
+// dedup record, not a security digest; the durable authority is the owning
+// record behind the attachment.
+std::string payloadHash(std::string_view payload) {
+  auto hash = 14695981039346656037ULL;
+  for (const unsigned char CHARACTER : payload) {
+    hash ^= CHARACTER;
+    hash *= 1099511628211ULL;
+  }
+  std::ostringstream output;
+  output << std::hex << std::setfill('0') << std::setw(16) << hash;
+  return output.str();
 }
 
 bool subject(std::string_view value, bool filter = false) {
@@ -339,13 +368,123 @@ class Gateway {
   }
 
  private:
+  struct StageRecord {
+    std::string hash;
+    std::string delivery_id;
+    bool acked{};
+  };
+  std::map<std::string, StageRecord> stage_commands;
+  std::string pending_stage_command;
+
+  static std::string stageText(const Json& object, const char* key) {
+    if (!object.contains(key) || !object.at(key).is_string()) {
+      throw std::runtime_error("stage_invalid_field");
+    }
+    return object.at(key).get<std::string>();
+  }
+
+  // Reference-only stage admission (#695, contract frozen by Agamemnon#527):
+  // exact field set, bounded identifiers, hex references, and a
+  // generation/assignment match against this attachment. Stable error codes
+  // let the owner reconcile without executing anything.
+  [[nodiscard]] std::string validateStageCommand(const Json& frame) const {
+    static constexpr std::array<const char*, 13> REQUIRED = {
+        "schema",       "commandId",  "idempotencyKey", "generation",
+        "stage",        "planSha256", "baseRevision",   "branch",
+        "workspaceKey", "promptRef",  "promptSha256",   "budgets",
+        "assignment"};
+    for (const auto& [key, value] : frame.items()) {
+      static_cast<void>(value);
+      if (key == "prompt" || key == "promptBody" || key == "payload") {
+        throw std::runtime_error("stage_prompt_body_forbidden");
+      }
+      if (std::ranges::find(REQUIRED, key) == REQUIRED.end()) {
+        throw std::runtime_error("stage_unknown_field");
+      }
+    }
+    for (const char* key : REQUIRED) {
+      if (!frame.contains(key)) {
+        throw std::runtime_error("stage_missing_field");
+      }
+    }
+    const auto COMMAND_ID = stageText(frame, "commandId");
+    if (!identifier(COMMAND_ID) ||
+        !identifier(stageText(frame, "idempotencyKey")) ||
+        !identifier(stageText(frame, "workspaceKey")) ||
+        !identifier(stageText(frame, "stage")) ||
+        !boundedText(stageText(frame, "baseRevision")) ||
+        !boundedText(stageText(frame, "branch"))) {
+      throw std::runtime_error("stage_invalid_field");
+    }
+    if (!lowerHex(stageText(frame, "promptRef"), 32) ||
+        !lowerHex(stageText(frame, "planSha256"), 64) ||
+        !lowerHex(stageText(frame, "promptSha256"), 64)) {
+      throw std::runtime_error("stage_invalid_reference");
+    }
+    if (!frame.at("generation").is_number_unsigned() ||
+        frame.at("generation").get<std::uint64_t>() != cfg.generation) {
+      throw std::runtime_error("stage_generation_mismatch");
+    }
+    if (!frame.at("budgets").is_object() ||
+        !frame.at("assignment").is_object()) {
+      throw std::runtime_error("stage_invalid_field");
+    }
+    const Json& assignment = frame.at("assignment");
+    if (!assignment.contains("workerId") ||
+        !assignment.at("workerId").is_string() ||
+        assignment.at("workerId").get<std::string>() != cfg.worker) {
+      throw std::runtime_error("stage_assignment_mismatch");
+    }
+    return COMMAND_ID;
+  }
+
+  // Bounded receipt fence (#695): a receipt carries digests/references only.
+  // Bodies, unknown fields, foreign generations, and commands this
+  // attachment never delivered are rejected before any publish.
+  void validateStageReceipt(const Json& frame) const {
+    static constexpr std::array<const char*, 6> ALLOWED = {
+        "schema",       "commandId", "generation",
+        "resultDigest", "resultRef", "status"};
+    for (const auto& [key, value] : frame.items()) {
+      static_cast<void>(value);
+      if (key == "prompt" || key == "promptBody" || key == "payload" ||
+          key == "resultBody") {
+        throw std::runtime_error("stage_receipt_body_forbidden");
+      }
+      if (std::ranges::find(ALLOWED, key) == ALLOWED.end()) {
+        throw std::runtime_error("stage_receipt_unknown_field");
+      }
+    }
+    const auto COMMAND_ID = stageText(frame, "commandId");
+    if (!identifier(COMMAND_ID)) {
+      throw std::runtime_error("stage_receipt_invalid_field");
+    }
+    if (!lowerHex(stageText(frame, "resultDigest"), 64) ||
+        (frame.contains("resultRef") &&
+         !lowerHex(stageText(frame, "resultRef"), 32))) {
+      throw std::runtime_error("stage_receipt_invalid_reference");
+    }
+    if (frame.contains("generation") &&
+        (!frame.at("generation").is_number_unsigned() ||
+         frame.at("generation").get<std::uint64_t>() != cfg.generation)) {
+      throw std::runtime_error("stage_receipt_generation_mismatch");
+    }
+    if (frame.contains("status") && !identifier(stageText(frame, "status"))) {
+      throw std::runtime_error("stage_receipt_invalid_field");
+    }
+    if (!stage_commands.contains(COMMAND_ID)) {
+      throw std::runtime_error("stage_receipt_unknown_command");
+    }
+  }
+
   static Json metadata(std::string_view payload) {
     Json result = Json::object();
     // Parse only to select bounded public identifiers. Never copy payload or
     // arbitrary additional fields into telemetry, including error messages.
     auto envelope = Json::parse(payload, nullptr, false);
     if (envelope.is_discarded() || !envelope.is_object() ||
-        envelope.value("schema", Json()) != "hi/fleet/v1") {
+        (envelope.value("schema", Json()) != "hi/fleet/v1" &&
+         envelope.value("schema", Json()) != "hi/fleet/stage/v1")) {
       return result;
     }
     for (const auto* field :
@@ -463,18 +602,59 @@ class Gateway {
       pending_metadata["messageId"] =
           cfg.stream + ":" + std::to_string(meta->Sequence.Stream);
     }
+    Json stage_command;
+    const auto STAGE = Json::parse(PAYLOAD, nullptr, false);
+    if (STAGE.is_object() &&
+        STAGE.value("schema", Json()) == "hi/fleet/stage/v1") {
+      const auto COMMAND_ID = validateStageCommand(STAGE);
+      const auto HASH = payloadHash(PAYLOAD);
+      const auto EXISTING = stage_commands.find(COMMAND_ID);
+      if (EXISTING != stage_commands.end() && EXISTING->second.acked) {
+        if (EXISTING->second.hash != HASH) {
+          throw std::runtime_error("stage_command_conflict");
+        }
+        // Same command already executed and acknowledged in this session:
+        // acknowledge this redelivery from the record without re-delivering
+        // the payload for a second execution.
+        check(natsMsg_AckSync(pending.get(), nullptr, nullptr));
+        const auto FIRST_DELIVERY = EXISTING->second.delivery_id;
+        pending.reset();
+        delivery.clear();
+        observe(pending_metadata, {.operation = "duplicate",
+                                   .subject = pending_subject,
+                                   .bytes = pending_bytes,
+                                   .result = "acknowledged_from_record"});
+        return {{"ok", true},
+                {"empty", false},
+                {"duplicateStageCommand", true},
+                {"commandId", COMMAND_ID},
+                {"firstDeliveryId", FIRST_DELIVERY},
+                {"subject", pending_subject}};
+      }
+      stage_commands[COMMAND_ID] = {
+          .hash = HASH, .delivery_id = delivery, .acked = false};
+      pending_stage_command = COMMAND_ID;
+      stage_command = {{"commandId", COMMAND_ID},
+                       {"stage", STAGE.at("stage")},
+                       {"generation", STAGE.at("generation")},
+                       {"promptRef", STAGE.at("promptRef")}};
+    }
     observe(pending_metadata,
             {.operation = meta->NumDelivered > 1 ? "redeliver" : "deliver",
              .subject = pending_subject,
              .bytes = pending_bytes,
              .result = "received"});
-    return {{"ok", true},
-            {"empty", false},
-            {"deliveryId", delivery},
-            {"subject", pending_subject},
-            {"payload", PAYLOAD},
-            {"streamSequence", meta->Sequence.Stream},
-            {"numDelivered", meta->NumDelivered}};
+    Json result = {{"ok", true},
+                   {"empty", false},
+                   {"deliveryId", delivery},
+                   {"subject", pending_subject},
+                   {"payload", PAYLOAD},
+                   {"streamSequence", meta->Sequence.Stream},
+                   {"numDelivered", meta->NumDelivered}};
+    if (!stage_command.is_null()) {
+      result["stageCommand"] = stage_command;
+    }
+    return result;
   }
 
   Json publish(const Json& request) {
@@ -486,6 +666,11 @@ class Gateway {
          !DESTINATION.starts_with(cfg.publish_prefix + '.')) ||
         PAYLOAD.size() > K_MAX_PAYLOAD || !identifier(MESSAGE_ID)) {
       throw std::runtime_error("invalid_publish");
+    }
+    const auto RECEIPT = Json::parse(PAYLOAD, nullptr, false);
+    if (RECEIPT.is_object() &&
+        RECEIPT.value("schema", Json()) == "hi/fleet/stage-receipt/v1") {
+      validateStageReceipt(RECEIPT);
     }
     jsPubOptions options;
     jsPubOptions_Init(&options);
@@ -535,9 +720,13 @@ class Gateway {
                                .bytes = pending_bytes,
                                .result = result});
     check(status);
+    if (operation == "ack" && !pending_stage_command.empty()) {
+      stage_commands[pending_stage_command].acked = true;
+    }
     if (operation != "inProgress") {
       pending.reset();
       delivery.clear();
+      pending_stage_command.clear();
     }
     return {{"ok", true},
             {"confirmation", operation == "ack" ? "broker" : "transport"}};

@@ -13,6 +13,13 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ### Added
 
+- Fleet gateway stage carriage (#695): `keystone-fleet-gateway` validates
+  reference-only `hi/fleet/stage/v1` command frames (exact field set,
+  hex references, generation/assignment fence), delivers each command once
+  with a `stageCommand` summary, acknowledges in-session duplicates from its
+  record, fails closed on conflicting payloads, and fences
+  `hi/fleet/stage-receipt/v1` receipt publishes to digests/references for
+  commands it delivered. Prompt and result bodies never enter the queue.
 - Add the allocation-local Fleet JSONL gateway for existing durable JetStream
   consumers, explicit acknowledgments, bounded publications, and metadata-only
   dashboard observations. See `docs/runbooks/fleet-gateway.md`.
