@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "repository": "HomericIntelligence/Keystone",
+  "description": "Keystone C++20 transport library DEB, RPM, TGZ, and ZIP packages for Linux x86-64",
+  "version": {
+    "tag_pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+    "sources": [
+      {
+        "type": "regex",
+        "path": "CMakeLists.txt",
+        "pattern": "(?s)project\\(\\s*Keystone\\s+VERSION\\s+([0-9]+\\.[0-9]+\\.[0-9]+)"
+      },
+      {
+        "type": "regex",
+        "path": "conanfile.py",
+        "pattern": "(?m)^\\s*version = \"([^\"]+)\"$"
+      }
+    ]
+  },
+  "notes": {
+    "mode": "changelog",
+    "path": "CHANGELOG.md"
+  },
+  "components": [
+    {
+      "name": "native-packages",
+      "profile": "native",
+      "runner": "ubuntu-24.04",
+      "timeout_minutes": 90,
+      "setup": "bash scripts/release/setup_build_env.sh",
+      "build": "make compile.release && make test.release && (cd build/x86.release && cpack -G DEB -G RPM -G TGZ -G ZIP)",
+      "smoke": "bash scripts/release/smoke_packages.sh",
+      "artifacts": [
+        "build/x86.release/*.deb",
+        "build/x86.release/*.rpm",
+        "build/x86.release/*.tar.gz",
+        "build/x86.release/*.zip"
+      ],
+      "sbom": true,
+      "sbom_path": "build/x86.release",
+      "publish": [
+        "github"
+      ]
+    }
+  ]
+}

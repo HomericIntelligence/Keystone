@@ -39,60 +39,27 @@ jobs:
   # runs on release-please merge commits to main, so it could never
   # satisfy the ruleset on pull requests — and two jobs sharing the
   # `release` check name would collide on those main pushes.
-  publish:
-    name: publish-release
-    runs-on: ubuntu-24.04
+  # Release-please creates the tag and release in this workflow using
+  # GITHUB_TOKEN (which cannot trigger a separate push.tags workflow). Call the
+  # shared Proteus pipeline directly and adopt that release for asset upload
+  # and readback verification. The shared pipeline verifies that the generated
+  # tag points to the checked-out commit and is reachable from main.
+  publish-linux-x86:
+    name: publish-linux-x86
     needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
-
-    steps:
-      - name: Checkout release tag
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-
-      - name: Install build dependencies
-        uses: ./.github/actions/install-build-deps
-
-      - name: Build release
-        run: make compile.release
-
-      - name: Run tests on release build
-        run: make test.release
-
-      - name: Build CPack packages
-        run: |
-          cd build/x86.release
-          cpack -G DEB
-          cpack -G RPM
-          cpack -G TGZ
-          cpack -G ZIP
-
-      - name: Upload DEB packages
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
-        with:
-          tag_name: ${{ needs.release-please.outputs.tag_name }}
-          files: build/x86.release/*.deb
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload RPM packages
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
-        with:
-          tag_name: ${{ needs.release-please.outputs.tag_name }}
-          files: build/x86.release/*.rpm
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload archives
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64  # v3.0.3
-        with:
-          tag_name: ${{ needs.release-please.outputs.tag_name }}
-          files: |
-            build/x86.release/*.tar.gz
-            build/x86.release/*.zip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: HomericIntelligence/Proteus/.github/workflows/linux-x86-release.yml@b43810d115ceee97f1f48d5a0e09ea66f2d35f59
+    with:
+      tooling_ref: b43810d115ceee97f1f48d5a0e09ea66f2d35f59
+      config_path: .release/linux-x86.json
+      publish: true
+      existing_release: true
+      tag: ${{ needs.release-please.outputs.tag_name }}
 
   agent-contract:
     name: agent-contract

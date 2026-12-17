@@ -1,0 +1,48 @@
+name: Release (Linux x86-64)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags:
+      - 'v*.*.*'
+
+concurrency:
+  group: linux-x86-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Builds and smoke-tests the x86-64 CPack packages without publishing.
+  package-linux-x86:
+    name: package-linux-x86
+    if: github.ref_type != 'tag'
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: HomericIntelligence/Proteus/.github/workflows/linux-x86-release.yml@b43810d115ceee97f1f48d5a0e09ea66f2d35f59
+    with:
+      tooling_ref: b43810d115ceee97f1f48d5a0e09ea66f2d35f59
+      config_path: .release/linux-x86.json
+      publish: false
+
+  # Human/App-created tag releases use the normal draft -> verify -> publish path.
+  release-linux-x86:
+    name: release-linux-x86
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: HomericIntelligence/Proteus/.github/workflows/linux-x86-release.yml@b43810d115ceee97f1f48d5a0e09ea66f2d35f59
+    with:
+      tooling_ref: b43810d115ceee97f1f48d5a0e09ea66f2d35f59
+      config_path: .release/linux-x86.json
+      publish: true
+      tag: ${{ github.ref_name }}
