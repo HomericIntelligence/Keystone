@@ -32,26 +32,42 @@ for package in "${zips[@]}"; do
 done
 
 runtime_debs=("$build_dir"/*-Runtime.deb)
-if [ "${#runtime_debs[@]}" -eq 0 ]; then
-  echo "missing runtime DEB under $build_dir" >&2
+development_debs=("$build_dir"/*-Development.deb)
+if [ "${#runtime_debs[@]}" -eq 0 ] || [ "${#development_debs[@]}" -eq 0 ]; then
+  echo "missing runtime or development DEB under $build_dir" >&2
   exit 1
 fi
 runtime_deb="${runtime_debs[0]}"
+development_deb="${development_debs[0]}"
 runtime_package=$(dpkg-deb --field "$runtime_deb" Package)
+development_package=$(dpkg-deb --field "$development_deb" Package)
 if [ "$runtime_package" != "keystone-runtime" ]; then
   echo "runtime DEB package name is '$runtime_package', expected keystone-runtime" >&2
   exit 1
 fi
-contents=$(dpkg-deb --contents "$runtime_deb")
-grep -Eq 'libkeystone[^/]*\.so' <<< "$contents" || {
-  echo "runtime DEB does not contain libkeystone shared library: $runtime_deb" >&2
+if [ "$development_package" != "keystone-development" ]; then
+  echo "development DEB package name is '$development_package', expected keystone-development" >&2
+  exit 1
+fi
+development_contents=$(dpkg-deb --contents "$development_deb")
+grep -Eq '\.a$' <<< "$development_contents" || {
+  echo "development DEB has no static library archives: $development_deb" >&2
   exit 1
 }
-sudo dpkg --install "$runtime_deb"
+grep -Eq 'include/keystone/' <<< "$development_contents" || {
+  echo "development DEB has no Keystone headers: $development_deb" >&2
+  exit 1
+}
+sudo apt-get install -y "$runtime_deb" "$development_deb"
 dpkg --status "$runtime_package" >/dev/null
-installed_files=$(dpkg --listfiles "$runtime_package")
-grep -Eq 'libkeystone[^/]*\.so' <<< "$installed_files" || {
-  echo "installed runtime package does not own libkeystone" >&2
+dpkg --status "$development_package" >/dev/null
+installed_files=$(dpkg --listfiles "$development_package")
+grep -Eq '\.a$' <<< "$installed_files" || {
+  echo "installed development package does not own static libraries" >&2
+  exit 1
+}
+grep -Eq 'include/keystone/' <<< "$installed_files" || {
+  echo "installed development package does not own Keystone headers" >&2
   exit 1
 }
 
