@@ -58,7 +58,7 @@ grep -Eq 'include/keystone/' <<< "$development_contents" || {
   echo "development DEB has no Keystone headers: $development_deb" >&2
   exit 1
 }
-sudo apt-get install -y "$runtime_deb" "$development_deb"
+sudo apt-get install -y "$(realpath "$runtime_deb")" "$(realpath "$development_deb")"
 dpkg --status "$runtime_package" >/dev/null
 dpkg --status "$development_package" >/dev/null
 installed_files=$(dpkg --listfiles "$development_package")
