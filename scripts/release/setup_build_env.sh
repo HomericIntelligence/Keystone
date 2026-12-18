@@ -47,12 +47,18 @@ DOCKER_HOST="$DOCKER_HOST" podman-compose up -d dev
 for attempt in $(seq 1 15); do
   if DOCKER_HOST="$DOCKER_HOST" podman-compose exec -T dev true 2>/dev/null; then
     echo "Keystone dev container ready after ${attempt} attempt(s)"
-    exit 0
+    break
   fi
   echo "Waiting for Keystone dev container (attempt ${attempt}/15)"
   sleep 2
 done
 
-echo "Keystone dev container failed to become ready" >&2
-DOCKER_HOST="$DOCKER_HOST" podman-compose logs dev >&2
-exit 1
+if ! DOCKER_HOST="$DOCKER_HOST" podman-compose exec -T dev true >/dev/null 2>&1; then
+  echo "Keystone dev container failed to become ready" >&2
+  DOCKER_HOST="$DOCKER_HOST" podman-compose logs dev >&2
+  exit 1
+fi
+
+# The bind mount masks build/conan-deps baked into the image, so install the
+# Conan toolchain and test dependencies into the mounted workspace first.
+DOCKER_HOST="$DOCKER_HOST" make deps

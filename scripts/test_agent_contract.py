@@ -125,7 +125,13 @@ class RealRootTest(unittest.TestCase):
     def test_direct_caller_workflows_consume_immutable_provider(self) -> None:
         import yaml
 
-        for name in ("_required", "extras", "profiling-weekly", "release-please"):
+        for name in (
+            "_required",
+            "extras",
+            "profiling-weekly",
+            "release-please",
+            "linux-x86-release",
+        ):
             doc = yaml.safe_load(
                 (ROOT / ".github" / "workflows" / f"{name}.yml").read_text()
             )
@@ -147,7 +153,7 @@ class RealRootTest(unittest.TestCase):
         release = yaml.safe_load(
             (ROOT / ".github" / "workflows" / "release-please.yml").read_text()
         )
-        self.assertIn("agent-contract", needs_closure(release["jobs"], "publish"))
+        self.assertIn("agent-contract", needs_closure(release["jobs"], "publish-linux-x86"))
 
 
 class FixtureMutationTest(unittest.TestCase):

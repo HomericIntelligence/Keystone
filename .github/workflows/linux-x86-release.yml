@@ -16,9 +16,16 @@ permissions:
   contents: read
 
 jobs:
+  agent-contract:
+    name: agent-contract
+    permissions:
+      contents: read
+    uses: HomericIntelligence/Athena/.github/workflows/_agent-contract.yml@agent-contract-v1.0.0
+
   # Builds and smoke-tests the x86-64 CPack packages without publishing.
   package-linux-x86:
     name: package-linux-x86
+    needs: agent-contract
     if: github.ref_type != 'tag'
     permissions:
       contents: write
@@ -34,6 +41,7 @@ jobs:
   # Human/App-created tag releases use the normal draft -> verify -> publish path.
   release-linux-x86:
     name: release-linux-x86
+    needs: agent-contract
     if: github.ref_type == 'tag'
     permissions:
       contents: write

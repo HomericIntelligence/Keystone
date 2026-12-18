@@ -31,15 +31,21 @@ for package in "${zips[@]}"; do
   unzip -tqq "$package" >/dev/null
 done
 
-runtime_deb=$(ls "$build_dir"/keystone-runtime_*.deb | head -n 1)
+runtime_debs=("$build_dir"/keystone-runtime_*.deb)
+if [ "${#runtime_debs[@]}" -eq 0 ]; then
+  echo "missing keystone-runtime DEB under $build_dir" >&2
+  exit 1
+fi
+runtime_deb="${runtime_debs[0]}"
 contents=$(dpkg-deb --contents "$runtime_deb")
-printf '%s\n' "$contents" | grep -Eq 'libkeystone[^/]*\.so' || {
+grep -Eq 'libkeystone[^/]*\.so' <<< "$contents" || {
   echo "runtime DEB does not contain libkeystone shared library: $runtime_deb" >&2
   exit 1
 }
 sudo dpkg --install "$runtime_deb"
 dpkg --status keystone-runtime >/dev/null
-dpkg --listfiles keystone-runtime | grep -Eq 'libkeystone[^/]*\.so' || {
+installed_files=$(dpkg --listfiles keystone-runtime)
+grep -Eq 'libkeystone[^/]*\.so' <<< "$installed_files" || {
   echo "installed runtime package does not own libkeystone" >&2
   exit 1
 }

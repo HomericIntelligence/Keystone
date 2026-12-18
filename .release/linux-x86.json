@@ -28,7 +28,7 @@
       "runner": "ubuntu-24.04",
       "timeout_minutes": 90,
       "setup": "bash scripts/release/setup_build_env.sh",
-      "build": "make compile.release && make test.release && (cd build/x86.release && cpack -G DEB -G RPM -G TGZ -G ZIP)",
+      "build": "make compile.release && make test.release && podman-compose exec -T dev bash -c 'cd build/x86.release && cpack -G DEB && cpack -G RPM && cpack -G TGZ && cpack -G ZIP'",
       "smoke": "bash scripts/release/smoke_packages.sh",
       "artifacts": [
         "build/x86.release/*.deb",
