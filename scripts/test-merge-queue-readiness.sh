@@ -12,7 +12,7 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 setup() {
     FIXTURE="$TEST_ROOT/$1"
     mkdir -p "$FIXTURE/.github/workflows" "$FIXTURE/docs" "$FIXTURE/scripts"
-    cp "$SOURCE_ROOT"/.github/workflows/{_required,extras,profiling-weekly,release-please,codeql}.yml \
+    cp "$SOURCE_ROOT"/.github/workflows/{_required,extras,profiling-weekly,release-please,linux-x86-release,codeql}.yml \
         "$FIXTURE/.github/workflows/"
     mkdir -p "$FIXTURE/tests/fixtures"
     cp -R "$SOURCE_ROOT/tests/fixtures/merge-queue-readiness" "$FIXTURE/tests/fixtures/"

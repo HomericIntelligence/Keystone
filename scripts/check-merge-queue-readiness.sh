@@ -444,7 +444,8 @@ DIRECT_CALLERS = {
     "_required.yml": "required-checks-gate",
     "extras.yml": None,
     "profiling-weekly.yml": "profiling-summary",
-    "release-please.yml": "publish",
+    "release-please.yml": "publish-linux-x86",
+    "linux-x86-release.yml": "release-linux-x86",
     "codeql.yml": None,
 }
 
