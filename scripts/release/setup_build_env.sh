@@ -30,14 +30,17 @@ sudo update-alternatives --install /usr/bin/cc cc /usr/bin/clang-18 100
 sudo update-alternatives --install /usr/bin/c++ c++ /usr/bin/clang++-18 100
 
 systemctl --user start podman.socket
+export BUILD_UID="$(id -u)"
+export BUILD_GID="$(id -g)"
+export GIT_COMMIT="${GITHUB_SHA:-local}"
 {
-  echo "DOCKER_HOST=unix:///run/user/$(id -u)/podman/podman.sock"
-  echo "GIT_COMMIT=${GITHUB_SHA:-local}"
-  echo "BUILD_UID=$(id -u)"
-  echo "BUILD_GID=$(id -g)"
+  echo "DOCKER_HOST=unix:///run/user/${BUILD_UID}/podman/podman.sock"
+  echo "GIT_COMMIT=${GIT_COMMIT}"
+  echo "BUILD_UID=${BUILD_UID}"
+  echo "BUILD_GID=${BUILD_GID}"
 } >> "$GITHUB_ENV"
 
-export DOCKER_HOST="unix:///run/user/$(id -u)/podman/podman.sock"
+export DOCKER_HOST="unix:///run/user/${BUILD_UID}/podman/podman.sock"
 chmod -R a+rwX .
 
 rm -f /tmp/keystone-dev-image.tar
