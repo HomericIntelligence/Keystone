@@ -151,6 +151,12 @@ ProjectAgamemnon (ADR-015/016, #578) (#504)
 
 ---
 
+## [0.1.1] — 2026-12-19
+
+### Fixed
+
+- Align the Linux x86-64 release runtime smoke checks with the installed package layout and pin the shared Proteus caller workflow to the artifact-download fix with `actions: read` permissions (#707).
+
 ## [0.1.0] — 2026-03-15
 
 Initial tracked release. Establishes the C++20 transport infrastructure for
