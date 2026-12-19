@@ -4,7 +4,7 @@ from conan.tools.cmake import CMakeToolchain, CMakeDeps
 
 class KeystoneConan(ConanFile):
     name = "keystone"
-    version = "0.1.0"
+    version = "0.1.1"
     settings = "os", "compiler", "build_type", "arch"
 
     def requirements(self) -> None:
