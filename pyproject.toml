@@ -17,7 +17,7 @@
 
 [project]
 name = "keystone-buildtools"
-version = "0.1.0"
+version = "0.1.1"
 description = "Build-toolchain lock for the Keystone C++20 transport library (no Python package; ADR-018)"
 requires-python = ">=3.13,<3.14"
 
