@@ -117,8 +117,13 @@ bool stageRepository(std::string_view value) {
 }
 
 bool stageContains(std::string_view value, std::string_view needle) {
-  return std::search(value.begin(), value.end(), needle.begin(),
-                     needle.end()) != value.end();
+  for (std::size_t offset = 0; offset + needle.size() <= value.size();
+       ++offset) {
+    if (value.substr(offset, needle.size()) == needle) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool stageBranch(std::string_view value) {
