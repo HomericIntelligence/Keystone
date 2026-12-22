@@ -68,28 +68,32 @@ bool lowerHex(std::string_view value, std::size_t length) {
          });
 }
 
+bool stageAlnum(unsigned char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9');
+}
+
+bool stageLowerAlnum(unsigned char c) {
+  return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
 bool stageIdentifier(std::string_view value) {
   if (value.empty() || value.size() > 128 ||
-      !((value.front() >= 'a' && value.front() <= 'z') ||
-        (value.front() >= 'A' && value.front() <= 'Z') ||
-        (value.front() >= '0' && value.front() <= '9'))) {
+      !stageAlnum(static_cast<unsigned char>(value.front()))) {
     return false;
   }
   return std::ranges::all_of(value, [](unsigned char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-           (c >= '0' && c <= '9') || c == '_' || c == '-';
+    return stageAlnum(c) || c == '_' || c == '-';
   });
 }
 
 bool stageWorkspaceKey(std::string_view value) {
   if (value.empty() || value.size() > 128 ||
-      !((value.front() >= 'a' && value.front() <= 'z') ||
-        (value.front() >= '0' && value.front() <= '9'))) {
+      !stageLowerAlnum(static_cast<unsigned char>(value.front()))) {
     return false;
   }
-  return std::ranges::all_of(value, [](unsigned char c) {
-    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
-  });
+  return std::ranges::all_of(
+      value, [](unsigned char c) { return stageLowerAlnum(c) || c == '-'; });
 }
 
 bool stageRepository(std::string_view value) {
@@ -102,31 +106,30 @@ bool stageRepository(std::string_view value) {
   const auto NAME = value.substr(SEPARATOR + 1);
   const auto COMPONENT = [](std::string_view part) {
     if (part.empty() || part.size() > 100 ||
-        !((part.front() >= 'a' && part.front() <= 'z') ||
-          (part.front() >= 'A' && part.front() <= 'Z') ||
-          (part.front() >= '0' && part.front() <= '9'))) {
+        !stageAlnum(static_cast<unsigned char>(part.front()))) {
       return false;
     }
     return std::ranges::all_of(part, [](unsigned char c) {
-      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-             (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
+      return stageAlnum(c) || c == '_' || c == '.' || c == '-';
     });
   };
   return COMPONENT(OWNER) && COMPONENT(NAME);
+}
+
+bool stageContains(std::string_view value, std::string_view needle) {
+  return std::search(value.begin(), value.end(), needle.begin(),
+                     needle.end()) != value.end();
 }
 
 bool stageBranch(std::string_view value) {
   if (value.empty() || value.size() > 200 || value == "HEAD" ||
       value.front() == '/' || value.front() == '-' || value.front() == '.' ||
       value.back() == '-' || value.back() == '.' || value.back() == '/' ||
-      value.find("..") != std::string_view::npos ||
-      value.find("@{") != std::string_view::npos) {
+      stageContains(value, "..") || stageContains(value, "@{")) {
     return false;
   }
   if (!std::ranges::all_of(value, [](unsigned char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-               (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' ||
-               c == '/';
+        return stageAlnum(c) || c == '_' || c == '.' || c == '-' || c == '/';
       })) {
     return false;
   }
@@ -519,64 +522,64 @@ class Gateway {
     if (!stageCounter(frame.at("issue"), 2147483647ULL)) {
       throw std::runtime_error("stage_invalid_field");
     }
-    const auto& PLAN = frame.at("planSha256");
-    if (!PLAN.is_null() &&
-        (!PLAN.is_string() || !lowerHex(PLAN.get<std::string>(), 64))) {
+    const auto& plan = frame.at("planSha256");
+    if (!plan.is_null() &&
+        (!plan.is_string() || !lowerHex(plan.get<std::string>(), 64))) {
       throw std::runtime_error("stage_invalid_reference");
     }
-    const auto& BRANCH = frame.at("branch");
-    if (!BRANCH.is_null() &&
-        (!BRANCH.is_string() || !stageBranch(BRANCH.get<std::string>()))) {
+    const auto& branch = frame.at("branch");
+    if (!branch.is_null() &&
+        (!branch.is_string() || !stageBranch(branch.get<std::string>()))) {
       throw std::runtime_error("stage_invalid_field");
     }
-    if (STAGE == "implementation" && BRANCH.is_null()) {
+    if (STAGE == "implementation" && branch.is_null()) {
       throw std::runtime_error("stage_invalid_field");
     }
     if (!lowerHex(stageText(frame, "promptRef"), 32) ||
         !lowerHex(stageText(frame, "promptSha256"), 64)) {
       throw std::runtime_error("stage_invalid_reference");
     }
-    const auto& GENERATION = frame.at("generation");
-    if (!stageCounter(GENERATION, 9223372036854775807ULL) ||
-        GENERATION.get<std::uint64_t>() != cfg.generation) {
+    const auto& generation = frame.at("generation");
+    if (!stageCounter(generation, 9223372036854775807ULL) ||
+        generation.get<std::uint64_t>() != cfg.generation) {
       throw std::runtime_error("stage_generation_mismatch");
     }
-    const auto& BUDGETS = frame.at("budgets");
+    const auto& budgets = frame.at("budgets");
     static constexpr std::array<const char*, 3> BUDGET_FIELDS = {
         "deadlineSeconds", "testTimeoutSeconds", "maxTurns"};
-    if (!BUDGETS.is_object() || BUDGETS.size() != BUDGET_FIELDS.size() ||
+    if (!budgets.is_object() || budgets.size() != BUDGET_FIELDS.size() ||
         !std::ranges::all_of(
             BUDGET_FIELDS,
-            [&](const char* field) { return BUDGETS.contains(field); }) ||
-        !stageCounter(BUDGETS.at("deadlineSeconds"), 86400ULL) ||
-        !stageCounter(BUDGETS.at("testTimeoutSeconds"), 86400ULL) ||
-        !stageCounter(BUDGETS.at("maxTurns"), 1024ULL)) {
+            [&](const char* field) { return budgets.contains(field); }) ||
+        !stageCounter(budgets.at("deadlineSeconds"), 86400ULL) ||
+        !stageCounter(budgets.at("testTimeoutSeconds"), 86400ULL) ||
+        !stageCounter(budgets.at("maxTurns"), 1024ULL)) {
       throw std::runtime_error("stage_invalid_field");
     }
-    const auto& ASSIGNMENT = frame.at("assignment");
+    const auto& assignment = frame.at("assignment");
     static constexpr std::array<const char*, 5> ASSIGNMENT_FIELDS = {
         "workerId", "poolId", "host", "allocationId", "generation"};
-    if (!ASSIGNMENT.is_object() ||
-        ASSIGNMENT.size() != ASSIGNMENT_FIELDS.size() ||
+    if (!assignment.is_object() ||
+        assignment.size() != ASSIGNMENT_FIELDS.size() ||
         !std::ranges::all_of(ASSIGNMENT_FIELDS, [&](const char* field) {
-          return ASSIGNMENT.contains(field);
+          return assignment.contains(field);
         })) {
       throw std::runtime_error("stage_invalid_field");
     }
-    const auto WORKER = stageText(ASSIGNMENT, "workerId");
-    const auto POOL = stageText(ASSIGNMENT, "poolId");
-    const auto HOST = stageText(ASSIGNMENT, "host");
-    const auto& ALLOCATION = ASSIGNMENT.at("allocationId");
+    const auto WORKER = stageText(assignment, "workerId");
+    const auto POOL = stageText(assignment, "poolId");
+    const auto HOST = stageText(assignment, "host");
+    const auto& allocation = assignment.at("allocationId");
     if (!stageIdentifier(WORKER) || !stageIdentifier(POOL) ||
         !printableText(HOST, 1024) ||
-        (!ALLOCATION.is_null() &&
-         (!ALLOCATION.is_string() ||
-          !stageIdentifier(ALLOCATION.get<std::string>()))) ||
-        !stageCounter(ASSIGNMENT.at("generation"), 9223372036854775807ULL)) {
+        (!allocation.is_null() &&
+         (!allocation.is_string() ||
+          !stageIdentifier(allocation.get<std::string>()))) ||
+        !stageCounter(assignment.at("generation"), 9223372036854775807ULL)) {
       throw std::runtime_error("stage_invalid_field");
     }
-    if (ASSIGNMENT.at("generation").get<std::uint64_t>() !=
-        GENERATION.get<std::uint64_t>()) {
+    if (assignment.at("generation").get<std::uint64_t>() !=
+        generation.get<std::uint64_t>()) {
       throw std::runtime_error("stage_generation_mismatch");
     }
     if (WORKER != cfg.worker) {
