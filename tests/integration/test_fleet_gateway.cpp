@@ -279,15 +279,25 @@ class FleetGateway : public ::testing::Test {
             {"commandId", "stage-cmd-1"},
             {"idempotencyKey", "idem-1"},
             {"generation", 7},
-            {"stage", "implement"},
+            {"repository", "HomericIntelligence/Hephaestus"},
+            {"issue", 3852},
+            {"stage", "implementation"},
             {"planSha256", std::string(64, 'a')},
-            {"baseRevision", "abc123"},
+            {"baseRevision", std::string(40, 'a')},
             {"branch", "feat/695-stage"},
             {"workspaceKey", "ws-1"},
             {"promptRef", std::string(32, 'b')},
             {"promptSha256", std::string(64, 'c')},
-            {"budgets", {{"maxTokens", 1000}}},
-            {"assignment", {{"workerId", "worker-one"}}}};
+            {"budgets",
+             {{"deadlineSeconds", 3600},
+              {"testTimeoutSeconds", 1800},
+              {"maxTurns", 40}}},
+            {"assignment",
+             {{"workerId", "worker-one"},
+              {"poolId", "pool-a"},
+              {"host", "worker-host"},
+              {"allocationId", "allocation-1"},
+              {"generation", 7}}}};
   }
   int ackPending() {
     jsConsumerInfo* info{};
@@ -623,6 +633,118 @@ TEST_F(FleetGateway, UnknownStageFieldRejected) {
   const auto RESPONSE = pull(*child);
   ASSERT_EQ(RESPONSE.at("ok"), false);
   EXPECT_EQ(RESPONSE.at("error"), "stage_unknown_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, CanonicalPlanningStageAllowsNullPlanAndBranch) {
+  auto frame = stageFrame();
+  frame["stage"] = "planning";
+  frame["planSha256"] = nullptr;
+  frame["branch"] = nullptr;
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), true);
+  EXPECT_EQ(RESPONSE.at("stageCommand").at("stage"), "planning");
+  EXPECT_EQ(RESPONSE.at("stageCommand").at("commandId"), "stage-cmd-1");
+}
+
+TEST_F(FleetGateway, CanonicalStageRequiresRepository) {
+  auto frame = stageFrame();
+  frame.erase("repository");
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_missing_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, InvalidStageRepositoryRejected) {
+  auto frame = stageFrame();
+  frame["repository"] = "missing-owner";
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_invalid_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, InvalidStageIssueRejected) {
+  auto frame = stageFrame();
+  frame["issue"] = 0;
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_invalid_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, InvalidStageNameRejected) {
+  auto frame = stageFrame();
+  frame["stage"] = "implement";
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_invalid_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, InvalidStageRevisionRejected) {
+  auto frame = stageFrame();
+  frame["baseRevision"] = "abc123";
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_invalid_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, ImplementationStageRequiresBranch) {
+  auto frame = stageFrame();
+  frame["branch"] = nullptr;
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_invalid_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, InvalidStageBudgetsRejected) {
+  auto frame = stageFrame();
+  frame["budgets"] = {{"maxTokens", 1000}};
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_invalid_field");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, AssignmentGenerationMismatchRejected) {
+  auto frame = stageFrame();
+  frame["assignment"]["generation"] = 8;
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_generation_mismatch");
+  EXPECT_EQ(child->finish(), 0);
+}
+
+TEST_F(FleetGateway, AssignmentWorkerMismatchRejected) {
+  auto frame = stageFrame();
+  frame["assignment"]["workerId"] = "worker-two";
+  publishStage(frame);
+  auto child = gateway();
+  const auto RESPONSE = pull(*child);
+  ASSERT_EQ(RESPONSE.at("ok"), false);
+  EXPECT_EQ(RESPONSE.at("error"), "stage_assignment_mismatch");
   EXPECT_EQ(child->finish(), 0);
 }
 

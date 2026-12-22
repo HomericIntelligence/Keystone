@@ -168,16 +168,27 @@ A `hi/fleet/stage/v1` frame delivered through `pull` is validated before it
 is offered for execution (contract frozen by Agamemnon#527):
 
 - Exact field set: `schema`, `commandId`, `idempotencyKey`, `generation`,
-  `stage`, `planSha256`, `baseRevision`, `branch`, `workspaceKey`,
-  `promptRef`, `promptSha256`, `budgets`, `assignment`. Unknown fields are
-  rejected (`stage_unknown_field`); any prompt/result **body** field is
-  rejected (`stage_prompt_body_forbidden`) — the frame carries references
-  only: `promptRef` is 32 lowercase hex, `planSha256`/`promptSha256` are
-  64 lowercase hex.
+  `repository`, `issue`, `stage`, `planSha256`, `baseRevision`, `branch`,
+  `workspaceKey`, `promptRef`, `promptSha256`, `budgets`, `assignment`.
+  This matches the canonical `hephaestus/fleet/stage_contract.py` contract.
+  Unknown fields are rejected (`stage_unknown_field`); any prompt/result
+  **body** field is rejected (`stage_prompt_body_forbidden`) — the frame
+  carries references only: `promptRef` is 32 lowercase hex; `planSha256`
+  is null or 64 lowercase hex; `promptSha256` is 64 lowercase hex;
+  `baseRevision` is 40 lowercase hex; `repository` is `owner/name`; `issue`
+  is a positive integer; and `stage` is `planning`, `implementation`, or
+  `pr_review`. Implementation requires a branch; planning and PR review may
+  carry null `planSha256` or `branch`.
+- `budgets` has exactly `deadlineSeconds`, `testTimeoutSeconds`, and
+  `maxTurns` as positive integers within the canonical bounds. `assignment`
+  has exactly `workerId`, `poolId`, `host`, `allocationId` (null or
+  identifier), and a `generation` equal to the command generation.
 - `generation` must equal the attachment generation and
   `assignment.workerId` must equal the configured worker; mismatches fail
   (`stage_generation_mismatch` / `stage_assignment_mismatch`) and the
-  delivery stays unacknowledged for explicit reconciliation.
+  delivery stays unacknowledged for explicit reconciliation. Invalid field
+  values fail with `stage_invalid_field` or `stage_invalid_reference` and
+  also remain unacknowledged.
 - A valid frame is delivered once with a `stageCommand` summary
   (`commandId`, `stage`, `generation`, `promptRef`). Within a session, a
   redelivery of the same `commandId` with identical payload after
