@@ -28,6 +28,9 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ### Changed
 
+- Align Fleet gateway stage-command validation with the canonical
+  `hi/fleet/stage/v1` contract: require `repository` and `issue`, allow
+  nullable planning fields, and validate revisions, budgets, and assignment.
 - Bound cold-cache CI builds (#669): `build`/`coverage` required jobs move
   from 30m to an evidence-based 45m (warm phases measure ~13m; cold cache adds
   image build, full conan dependency builds, and FetchContent downloads —

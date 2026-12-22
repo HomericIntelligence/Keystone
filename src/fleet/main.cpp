@@ -68,10 +68,106 @@ bool lowerHex(std::string_view value, std::size_t length) {
          });
 }
 
-bool boundedText(std::string_view value) {
-  return !value.empty() && value.size() <= 128 &&
+bool stageIdentifier(std::string_view value) {
+  if (value.empty() || value.size() > 128 ||
+      !((value.front() >= 'a' && value.front() <= 'z') ||
+        (value.front() >= 'A' && value.front() <= 'Z') ||
+        (value.front() >= '0' && value.front() <= '9'))) {
+    return false;
+  }
+  return std::ranges::all_of(value, [](unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-';
+  });
+}
+
+bool stageWorkspaceKey(std::string_view value) {
+  if (value.empty() || value.size() > 128 ||
+      !((value.front() >= 'a' && value.front() <= 'z') ||
+        (value.front() >= '0' && value.front() <= '9'))) {
+    return false;
+  }
+  return std::ranges::all_of(value, [](unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+  });
+}
+
+bool stageRepository(std::string_view value) {
+  const auto SEPARATOR = value.find('/');
+  if (SEPARATOR == std::string_view::npos ||
+      value.find('/', SEPARATOR + 1) != std::string_view::npos) {
+    return false;
+  }
+  const auto OWNER = value.substr(0, SEPARATOR);
+  const auto NAME = value.substr(SEPARATOR + 1);
+  const auto COMPONENT = [](std::string_view part) {
+    if (part.empty() || part.size() > 100 ||
+        !((part.front() >= 'a' && part.front() <= 'z') ||
+          (part.front() >= 'A' && part.front() <= 'Z') ||
+          (part.front() >= '0' && part.front() <= '9'))) {
+      return false;
+    }
+    return std::ranges::all_of(part, [](unsigned char c) {
+      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+             (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
+    });
+  };
+  return COMPONENT(OWNER) && COMPONENT(NAME);
+}
+
+bool stageBranch(std::string_view value) {
+  if (value.empty() || value.size() > 200 || value == "HEAD" ||
+      value.front() == '/' || value.front() == '-' || value.front() == '.' ||
+      value.back() == '-' || value.back() == '.' || value.back() == '/' ||
+      value.find("..") != std::string_view::npos ||
+      value.find("@{") != std::string_view::npos) {
+    return false;
+  }
+  if (!std::ranges::all_of(value, [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' ||
+               c == '/';
+      })) {
+    return false;
+  }
+  std::size_t start = 0;
+  for (;;) {
+    const auto END = value.find('/', start);
+    const auto COMPONENT = value.substr(start, END == std::string_view::npos
+                                                   ? std::string_view::npos
+                                                   : END - start);
+    if (COMPONENT.empty() || COMPONENT.front() == '.' ||
+        COMPONENT.ends_with(".lock")) {
+      return false;
+    }
+    if (END == std::string_view::npos) {
+      return true;
+    }
+    start = END + 1;
+  }
+}
+
+bool stageName(std::string_view value) {
+  return value == "planning" || value == "implementation" ||
+         value == "pr_review";
+}
+
+bool printableText(std::string_view value, std::size_t limit) {
+  return !value.empty() && value.size() <= limit &&
          std::ranges::all_of(
              value, [](unsigned char c) { return c >= 0x20 && c != 0x7f; });
+}
+
+bool stageCounter(const Json& value, std::uint64_t maximum) {
+  if (!value.is_number_integer()) {
+    return false;
+  }
+  if (value.is_number_unsigned()) {
+    const auto NUMBER = value.get<std::uint64_t>();
+    return NUMBER > 0 && NUMBER <= maximum;
+  }
+  const auto NUMBER = value.get<std::int64_t>();
+  return NUMBER > 0 && static_cast<std::uint64_t>(NUMBER) <= maximum;
 }
 
 // In-session payload fingerprint for stage-command idempotency. This is a
@@ -383,16 +479,15 @@ class Gateway {
     return object.at(key).get<std::string>();
   }
 
-  // Reference-only stage admission (#695, contract frozen by Agamemnon#527):
-  // exact field set, bounded identifiers, hex references, and a
-  // generation/assignment match against this attachment. Stable error codes
-  // let the owner reconcile without executing anything.
+  // Reference-only stage admission: the canonical contract is
+  // hephaestus/fleet/stage_contract.py. The gateway validates the same closed
+  // field set and formats before offering the frame to the attachment.
   [[nodiscard]] std::string validateStageCommand(const Json& frame) const {
-    static constexpr std::array<const char*, 13> REQUIRED = {
-        "schema",       "commandId",  "idempotencyKey", "generation",
-        "stage",        "planSha256", "baseRevision",   "branch",
-        "workspaceKey", "promptRef",  "promptSha256",   "budgets",
-        "assignment"};
+    static constexpr std::array<const char*, 15> REQUIRED = {
+        "schema",       "commandId", "idempotencyKey", "generation",
+        "repository",   "issue",     "stage",          "planSha256",
+        "baseRevision", "branch",    "workspaceKey",   "promptRef",
+        "promptSha256", "budgets",   "assignment"};
     for (const auto& [key, value] : frame.items()) {
       static_cast<void>(value);
       if (key == "prompt" || key == "promptBody" || key == "payload") {
@@ -407,32 +502,84 @@ class Gateway {
         throw std::runtime_error("stage_missing_field");
       }
     }
+    if (stageText(frame, "schema") != "hi/fleet/stage/v1") {
+      throw std::runtime_error("stage_invalid_field");
+    }
     const auto COMMAND_ID = stageText(frame, "commandId");
-    if (!identifier(COMMAND_ID) ||
-        !identifier(stageText(frame, "idempotencyKey")) ||
-        !identifier(stageText(frame, "workspaceKey")) ||
-        !identifier(stageText(frame, "stage")) ||
-        !boundedText(stageText(frame, "baseRevision")) ||
-        !boundedText(stageText(frame, "branch"))) {
+    const auto IDEMPOTENCY_KEY = stageText(frame, "idempotencyKey");
+    const auto WORKSPACE_KEY = stageText(frame, "workspaceKey");
+    const auto STAGE = stageText(frame, "stage");
+    const auto REPOSITORY = stageText(frame, "repository");
+    const auto BASE_REVISION = stageText(frame, "baseRevision");
+    if (!stageIdentifier(COMMAND_ID) || !stageIdentifier(IDEMPOTENCY_KEY) ||
+        !stageWorkspaceKey(WORKSPACE_KEY) || !stageName(STAGE) ||
+        !stageRepository(REPOSITORY) || !lowerHex(BASE_REVISION, 40)) {
+      throw std::runtime_error("stage_invalid_field");
+    }
+    if (!stageCounter(frame.at("issue"), 2147483647ULL)) {
+      throw std::runtime_error("stage_invalid_field");
+    }
+    const auto& PLAN = frame.at("planSha256");
+    if (!PLAN.is_null() &&
+        (!PLAN.is_string() || !lowerHex(PLAN.get<std::string>(), 64))) {
+      throw std::runtime_error("stage_invalid_reference");
+    }
+    const auto& BRANCH = frame.at("branch");
+    if (!BRANCH.is_null() &&
+        (!BRANCH.is_string() || !stageBranch(BRANCH.get<std::string>()))) {
+      throw std::runtime_error("stage_invalid_field");
+    }
+    if (STAGE == "implementation" && BRANCH.is_null()) {
       throw std::runtime_error("stage_invalid_field");
     }
     if (!lowerHex(stageText(frame, "promptRef"), 32) ||
-        !lowerHex(stageText(frame, "planSha256"), 64) ||
         !lowerHex(stageText(frame, "promptSha256"), 64)) {
       throw std::runtime_error("stage_invalid_reference");
     }
-    if (!frame.at("generation").is_number_unsigned() ||
-        frame.at("generation").get<std::uint64_t>() != cfg.generation) {
+    const auto& GENERATION = frame.at("generation");
+    if (!stageCounter(GENERATION, 9223372036854775807ULL) ||
+        GENERATION.get<std::uint64_t>() != cfg.generation) {
       throw std::runtime_error("stage_generation_mismatch");
     }
-    if (!frame.at("budgets").is_object() ||
-        !frame.at("assignment").is_object()) {
+    const auto& BUDGETS = frame.at("budgets");
+    static constexpr std::array<const char*, 3> BUDGET_FIELDS = {
+        "deadlineSeconds", "testTimeoutSeconds", "maxTurns"};
+    if (!BUDGETS.is_object() || BUDGETS.size() != BUDGET_FIELDS.size() ||
+        !std::ranges::all_of(
+            BUDGET_FIELDS,
+            [&](const char* field) { return BUDGETS.contains(field); }) ||
+        !stageCounter(BUDGETS.at("deadlineSeconds"), 86400ULL) ||
+        !stageCounter(BUDGETS.at("testTimeoutSeconds"), 86400ULL) ||
+        !stageCounter(BUDGETS.at("maxTurns"), 1024ULL)) {
       throw std::runtime_error("stage_invalid_field");
     }
-    const Json& assignment = frame.at("assignment");
-    if (!assignment.contains("workerId") ||
-        !assignment.at("workerId").is_string() ||
-        assignment.at("workerId").get<std::string>() != cfg.worker) {
+    const auto& ASSIGNMENT = frame.at("assignment");
+    static constexpr std::array<const char*, 5> ASSIGNMENT_FIELDS = {
+        "workerId", "poolId", "host", "allocationId", "generation"};
+    if (!ASSIGNMENT.is_object() ||
+        ASSIGNMENT.size() != ASSIGNMENT_FIELDS.size() ||
+        !std::ranges::all_of(ASSIGNMENT_FIELDS, [&](const char* field) {
+          return ASSIGNMENT.contains(field);
+        })) {
+      throw std::runtime_error("stage_invalid_field");
+    }
+    const auto WORKER = stageText(ASSIGNMENT, "workerId");
+    const auto POOL = stageText(ASSIGNMENT, "poolId");
+    const auto HOST = stageText(ASSIGNMENT, "host");
+    const auto& ALLOCATION = ASSIGNMENT.at("allocationId");
+    if (!stageIdentifier(WORKER) || !stageIdentifier(POOL) ||
+        !printableText(HOST, 1024) ||
+        (!ALLOCATION.is_null() &&
+         (!ALLOCATION.is_string() ||
+          !stageIdentifier(ALLOCATION.get<std::string>()))) ||
+        !stageCounter(ASSIGNMENT.at("generation"), 9223372036854775807ULL)) {
+      throw std::runtime_error("stage_invalid_field");
+    }
+    if (ASSIGNMENT.at("generation").get<std::uint64_t>() !=
+        GENERATION.get<std::uint64_t>()) {
+      throw std::runtime_error("stage_generation_mismatch");
+    }
+    if (WORKER != cfg.worker) {
       throw std::runtime_error("stage_assignment_mismatch");
     }
     return COMMAND_ID;
