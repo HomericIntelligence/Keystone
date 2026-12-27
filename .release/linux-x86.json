@@ -13,7 +13,7 @@
       {
         "type": "regex",
         "path": "conanfile.py",
-        "pattern": "(?m)^\\s*version = \"([^\"]+)\"$"
+        "pattern": "(?m)^\\s*version = \"([^\"]+)\"(?:\\s+#.*)?$"
       }
     ]
   },

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(
   Keystone
-  VERSION 0.1.1
+  VERSION 0.1.1 # x-release-please-version
   LANGUAGES CXX)
 
 # C++20 standard required
