@@ -9,6 +9,16 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ---
 
+## [0.1.2](https://github.com/HomericIntelligence/Keystone/compare/v0.1.1...v0.1.2) (2026-12-27)
+
+
+### Fixed
+
+* **fleet:** align gateway stage validation with the canonical contract ([#712](https://github.com/HomericIntelligence/Keystone/issues/712)) ([ddb3b92](https://github.com/HomericIntelligence/Keystone/commit/ddb3b925d11a9a0ad03c3fe1a2fc944a8494f8cf))
+* **release:** annotate version files for release-please ([#713](https://github.com/HomericIntelligence/Keystone/issues/713)) ([ca5c551](https://github.com/HomericIntelligence/Keystone/commit/ca5c5519777a594ded878c02763b8a6a038421b7))
+* **release:** map changelog sections to Keep a Changelog names ([#714](https://github.com/HomericIntelligence/Keystone/issues/714)) ([6802c0c](https://github.com/HomericIntelligence/Keystone/commit/6802c0c3e1766545509ff7b0529607d3c1bd2f29))
+* **release:** wrap release-please config in packages map ([#709](https://github.com/HomericIntelligence/Keystone/issues/709)) ([d721cea](https://github.com/HomericIntelligence/Keystone/commit/d721ceafe329489a0bdab3f131456e2a5dfda595))
+
 ## [Unreleased]
 
 ### Added
