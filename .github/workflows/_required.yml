@@ -635,24 +635,25 @@ jobs:
           else:
               print(f"manifest version             : {version}")
 
-          # 3. Every extra-files search regex must still match its target
-          #    file. If a refactor renames the version line, release-please
-          #    silently stops bumping that file — catch the drift here.
-          for extra in config.get("extra-files", []):
-              path = extra.get("path", "")
+          # 3. Every extra-files target must exist and carry the inline
+          #    version annotation. The generic updater ignores un-annotated
+          #    files, so a missing marker silently stops the bump.
+          extra_files = []
+          for package in (config.get("packages") or {}).values():
+              if isinstance(package, dict):
+                  extra_files.extend(package.get("extra-files", []))
+          for extra in extra_files:
+              path = extra.get("path", "") if isinstance(extra, dict) else extra
               target = root / path
               if not target.is_file():
                   failures.append(f"extra-files target missing: {path}")
                   continue
-              text = target.read_text()
-              for rule in extra.get("data", []):
-                  pattern = rule.get("search", "")
-                  if not re.search(pattern, text, re.MULTILINE):
-                      failures.append(
-                          f"extra-files regex no longer matches {path}: {pattern!r}"
-                      )
-                  else:
-                      print(f"extra-files regex matches    : {path} ~ {pattern!r}")
+              if "x-release-please-version" not in target.read_text():
+                  failures.append(
+                      f"extra-files target missing version marker: {path}"
+                  )
+              else:
+                  print(f"extra-files version marker   : {path}")
 
           if failures:
               print("\nrelease-please validation FAILED:")
@@ -683,13 +684,28 @@ jobs:
           )
           conan_ver = conan_m.group(1) if conan_m else None
 
+          pyproject_m = re.search(
+              r'^version\s*=\s*["\']([^"\']+)["\']',
+              (root / "pyproject.toml").read_text(),
+              re.MULTILINE,
+          )
+          pyproject_ver = pyproject_m.group(1) if pyproject_m else None
+
+          uv_m = re.search(
+              r'name = "keystone-buildtools"\nversion = "([^"]+)"',
+              (root / "uv.lock").read_text(),
+          )
+          uv_ver = uv_m.group(1) if uv_m else None
+
           # pixi.toml was removed (Odysseus ADR-018: uv replaces pixi/conda for
           # the build toolchain). Release surfaces are the version sources of
-          # truth only: manifest, CMakeLists.txt, conanfile.py.
+          # truth: manifest, CMakeLists.txt, conanfile.py, pyproject.toml, uv.lock.
           versions = {
               ".release-please-manifest.json": manifest_ver,
               "CMakeLists.txt":                cmake_ver,
               "conanfile.py":                  conan_ver,
+              "pyproject.toml":                pyproject_ver,
+              "uv.lock":                       uv_ver,
           }
           for k, v in versions.items():
               print(f"{k:32s}: {v}")

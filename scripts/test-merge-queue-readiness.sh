@@ -19,7 +19,7 @@ setup() {
     cp "$SOURCE_ROOT/docs/CICD_QUALITY_GATES.md" "$FIXTURE/docs/"
     cp "$SOURCE_ROOT/scripts/check-merge-queue-readiness.sh" \
         "$SOURCE_ROOT/scripts/run_ci_local.sh" "$FIXTURE/scripts/"
-    cp "$SOURCE_ROOT"/{.release-please-manifest.json,CMakeLists.txt,conanfile.py} "$FIXTURE/"
+    cp "$SOURCE_ROOT"/{.release-please-manifest.json,CMakeLists.txt,conanfile.py,pyproject.toml,uv.lock} "$FIXTURE/"
 }
 
 check_fixture() {

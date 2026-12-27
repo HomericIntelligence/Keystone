@@ -113,7 +113,8 @@ workflow copies. They cover conditional required jobs and dependencies,
 missing or duplicate contexts, and forbidden publisher admission. The launcher
 fixture also verifies that a rejected queue contract fails the schema subset.
 Version checks use the canonical required workflow's comparison against CMake,
-Conan, and release-please metadata, including disagreement.
+Conan, pyproject.toml, uv.lock, and release-please metadata, including
+disagreement.
 All 13 live required contexts execute in `_required.yml` on merge groups;
 the extras workflow also retains its real coverage producer. See
 [queue verification](../CICD_QUALITY_GATES.md#merge-queue-verification)
