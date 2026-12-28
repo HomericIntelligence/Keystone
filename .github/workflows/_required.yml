@@ -635,6 +635,17 @@ jobs:
           else:
               print(f"manifest version             : {version}")
 
+          # 2b. Releases must start as drafts with a created tag so the
+          #     publish workflow can upload immutable-release assets before
+          #     publication.
+          root_package = (config.get("packages") or {}).get(".", {})
+          if root_package.get("draft") is not True or root_package.get("force-tag-creation") is not True:
+              failures.append(
+                  "release-please root package must set draft=true and force-tag-creation=true"
+              )
+          else:
+              print("release-please draft mode   : draft + force-tag-creation enabled")
+
           # 3. Every extra-files target must exist and carry the inline
           #    version annotation. The generic updater ignores un-annotated
           #    files, so a missing marker silently stops the bump.
