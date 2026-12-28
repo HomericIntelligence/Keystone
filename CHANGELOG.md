@@ -9,6 +9,13 @@ Starting from v0.2.0, this file is maintained automatically by
 
 ---
 
+## [0.1.3](https://github.com/HomericIntelligence/Keystone/compare/v0.1.2...v0.1.3) (2026-12-28)
+
+
+### Fixed
+
+* **release:** create draft releases before attaching assets ([#715](https://github.com/HomericIntelligence/Keystone/issues/715)) ([fe8e6a7](https://github.com/HomericIntelligence/Keystone/commit/fe8e6a7d1555c932f6426b3226011cc8b0246f28))
+
 ## [0.1.2](https://github.com/HomericIntelligence/Keystone/compare/v0.1.1...v0.1.2) (2026-12-27)
 
 
